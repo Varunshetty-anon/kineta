@@ -315,6 +315,13 @@ techno / dubstep sets; train the Groq models not to hallucinate or slop; better 
   profile (packaged app `%APPDATA%\Kineta` has it, the dev profile does not) - paste it in the AI panel of each.
 
 ### Handoff log (newest first; append here when you stop)
+**2026-11-30 · Claude (GitHub + Mac CI live)** — repo **Varunshetty-anon/kineta** (private) created and pushed.
+First CI run: both apps packaged; smoke failed only on Audius HTTP 429 from shared runner IPs -> library now retries
+rate-limited downloads (1 min doubling, 5 tries) instead of marking songs failed. Second run: **macOS + Windows green**
+(darwin + win32 smoke OK: shaders linked, UI rendered, DSP 120 bpm, 0 errors; CI VMs have no GPU and a 60 Hz virtual
+display, so ~60 fps there is expected - real-device fps is measured locally). Artifacts: kineta-mac (dmg + zip, arm64
++ x64), kineta-win (exe). Left: first launch on a real Mac (right-click -> Open), Apple Developer ID for notarising.
+
 **2026-11-29 · Claude (v6: Mac + richer visuals)** — stopped at a usage limit; state:
 - Mac: `src/main/index.js` JXA now-playing loop (Spotify / Apple Music, same JSON as Windows SMTC), ScreenCaptureKit
   loopback feature flags for Live mode, `hiddenInset` title bar + traffic lights (`.platform-darwin` CSS), instant
