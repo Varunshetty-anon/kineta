@@ -1,0 +1,3 @@
+{
+  "install": "npm ci --allow-git=all && node node_modules/electron/install.js && npm run build"
+}
