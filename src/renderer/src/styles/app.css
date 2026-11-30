@@ -224,7 +224,7 @@ body:not(.is-playing) .row.playing .n { display: inline; color: var(--accent); }
 .vol input { width: 96px; accent-color: var(--text); height: 4px; }
 
 /* ---------- toasts + menu */
-#toasts { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 400; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+#toasts { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); z-index: 480; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; border-radius: 10px; background: rgba(28, 28, 34, 0.92); backdrop-filter: blur(16px); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); font-size: 13.5px; opacity: 0; transform: translateY(10px); transition: opacity 0.3s, transform 0.4s var(--ease); }
 .toast.on { opacity: 1; transform: none; }
 .toast button { height: 30px; padding: 0 14px; border-radius: 15px; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 13px; }
@@ -325,6 +325,16 @@ body.show-open #toasts { bottom: 40px; }
 .acc-grid i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); }
 .acc-grid i.ok { background: #1ed760; }
 .account-panel .cp-actions { flex-wrap: wrap; }
+.side-cloud i.has-update { background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.2); }
+.acc-update { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.acc-up-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+.acc-up-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acc-up-meta b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.acc-up-meta em { font-style: normal; color: var(--text-3, #a0a0aa); font-size: 12px; font-variant-numeric: tabular-nums; }
+.acc-up-install { background: var(--accent); color: var(--accent-ink); font-weight: 700; flex: none; }
+.acc-up-install:hover { background: var(--accent); filter: brightness(1.08); }
+.acc-up-bar { height: 2px; width: 100%; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.acc-up-bar i { display: block; height: 100%; background: var(--text); transform-origin: left; transition: transform 0.18s linear; }
 
 /* =========================== first-run setup (honest progress, covers appear as shows finish) */
 .setup { position: fixed; inset: 0; z-index: 950; background: #060608; overflow: hidden; animation: ob-in 0.35s var(--ease, ease) both; }

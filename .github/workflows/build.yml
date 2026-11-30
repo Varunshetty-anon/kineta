@@ -1,6 +1,5 @@
-# Builds + verifies Kineta for Windows AND macOS on every push (Mac packages can only be built on a Mac).
-# Each job: lint -> beat-tracker test -> package -> launch the packaged app and smoke-test it (tools/smoke.mjs:
-# shaders compile, UI renders, DSP worker finds the tempo, zero runtime errors). Installers are uploaded as artifacts.
+# Builds + verifies Kineta for Windows AND macOS on every push, and automatically publishes
+# the latest GitHub Release (with release.json for seamless in-app updates) on every push to main.
 name: build
 on:
   push:
@@ -8,6 +7,9 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -27,6 +29,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Compute release version
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "KINETA_VERSION=${VER}" >> "$GITHUB_ENV"
+          npm pkg set version="${VER}"
+          echo "Packaging Kineta v${VER}"
       # castLabs VMP signing (Spotify in-app DRM audio). Uses EVS_ACCOUNT_NAME / EVS_PASSWD repo secrets when set;
       # without them the build still succeeds and Spotify falls back to the user's Spotify app.
       - uses: actions/setup-python@v5
@@ -63,7 +76,67 @@ jobs:
         with:
           name: kineta-${{ matrix.target }}
           path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.zip
+            dist/Kineta-Setup-*.exe
+            dist/Kineta-*.dmg
+            dist/Kineta-*-mac.zip
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: kineta-*
+          path: release-assets
+          merge-multiple: true
+      - name: Build release manifest and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="1.0.${GITHUB_RUN_NUMBER}"
+          fi
+          TAG="v${VER}"
+          node tools/make-release-manifest.mjs release-assets "${VER}" "${GITHUB_REPOSITORY}"
+          cp tools/install-mac.sh release-assets/install-mac.sh
+          chmod +x release-assets/install-mac.sh
+
+          cat > release-notes.md <<EOF
+          ### Downloads
+          - **Windows (x64, one-click installer):** \`Kineta-Setup-${VER}.exe\`
+          - **macOS (Apple Silicon M1/M2/M3/M4):** \`Kineta-${VER}-arm64.dmg\`
+          - **macOS (Intel x64):** \`Kineta-${VER}-x64.dmg\`
+
+          ### One-line macOS install (installs to \`/Applications/Kineta.app\`, clears first-run quarantine, and opens Kineta)
+          \`\`\`bash
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install-mac.sh | bash
+          \`\`\`
+
+          ### In-App Updates
+          Installed Windows and macOS copies check \`release.json\` automatically in the background, verify SHA-512 checksums, and let you install & restart in one click from the toast or **Account -> Install & restart** without leaving Kineta.
+          EOF
+          sed -i 's/^          //' release-notes.md
+
+          ls -lh release-assets/
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --title "Kineta ${TAG}" --notes-file release-notes.md --latest
+          else
+            gh release create "${TAG}" release-assets/* \
+              --target "${GITHUB_SHA}" \
+              --title "Kineta ${TAG}" \
+              --notes-file release-notes.md \
+              --latest
+          fi

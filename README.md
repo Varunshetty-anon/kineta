@@ -1,6 +1,6 @@
 # Kineta
 
-A Windows desktop music app that turns every song into a concert-grade show: per-song visuals built from deep audio analysis, Spicy-Lyrics-grade word-synced lyrics, an AI DJ that builds and beat-matches a new set every day, and a library that keeps filling itself with new music and learns your taste.
+A Windows and macOS desktop music app that turns every song into a concert-grade show: per-song visuals built from deep audio analysis, Spicy-Lyrics-grade word-synced lyrics, an AI DJ that builds and beat-matches a new set every day, and a library that keeps filling itself with new music and learns your taste.
 
 > Project folder is still named `PULSE` (the app's first name). The app is **Kineta**; the UI shows only the logo mark.
 
@@ -8,9 +8,15 @@ A Windows desktop music app that turns every song into a concert-grade show: per
 
 ## 1. For users
 
-### Install / run
-- **Installer:** `dist\Kineta-Setup-1.0.0.exe` (one click, per-user, no admin; adds Desktop + Start Menu shortcuts). Windows SmartScreen may warn because it is unsigned: More info -> Run anyway.
-- **Portable build:** `dist\win-unpacked\Kineta.exe`
+### Install / run & automatic in-app updates
+- **Latest releases (Windows + macOS):** https://github.com/Varunshetty-anon/kineta/releases/latest
+- **macOS (Apple Silicon M1/M2/M3/M4 & Intel — 1-line install):** Run once in Terminal to download the latest SHA-512 verified release, install `/Applications/Kineta.app`, clear first-run Gatekeeper quarantine, and launch Kineta:
+  ```bash
+  curl -fsSL https://github.com/Varunshetty-anon/kineta/releases/latest/download/install-mac.sh | bash
+  ```
+  *(Or download `Kineta-<version>-arm64.dmg` / `Kineta-<version>-x64.dmg` from Releases, drag `Kineta` to `Applications`, and right-click -> Open once on first launch.)*
+- **Windows (x64):** Download `Kineta-Setup-<version>.exe` from Releases (one click, per-user, no admin; adds Desktop + Start Menu shortcuts). Windows SmartScreen may warn because it is unsigned: More info -> Run anyway.
+- **Automatic in-app updates:** Every push to `main` publishes a new versioned Windows + macOS release on GitHub (`release.json`). Installed copies check in the background, stream + SHA-512 verify the update silently, and let you install & restart in one click from the toast or **Account -> Install & restart** (or `Kineta -> Check for Updates…` on macOS) without ever going back to GitHub.
 
 ### Where the music comes from
 | Source | Quality | Notes |
@@ -315,6 +321,19 @@ techno / dubstep sets; train the Groq models not to hallucinate or slop; better 
   profile (packaged app `%APPDATA%\Kineta` has it, the dev profile does not) - paste it in the AI panel of each.
 
 ### Handoff log (newest first; append here when you stop)
+**2026-11-30 · Antigravity (macOS hardening, automated Windows + macOS GitHub Releases, and SHA-512 in-app auto-updater)**
+- **macOS support hardening** (`build/entitlements.mac.plist`, `electron-builder.yml`, `src/main/index.js`, `tools/install-mac.sh`):
+  - Added `com.apple.security.cs.disable-library-validation` to `build/entitlements.mac.plist` so ad-hoc and Developer-ID signed `Kineta.app` bundles can load Google's Widevine CDM (`libwidevinecdm.dylib`).
+  - Added native macOS application menu (`Menu.buildFromTemplate`) with `About Kineta`, `Check for Updates…`, `editMenu` (`Cmd+C`/`Cmd+V`/`Cmd+X`/`Cmd+A` in text inputs), `Toggle Full Screen` (`Ctrl+Cmd+F`), and `windowMenu`.
+  - Set deterministic `mac.artifactName: Kineta-${version}-${arch}-mac.${ext}` (`arm64` + `x64` `.zip` alongside `.dmg`) and `publish: provider: github` (`Varunshetty-anon/kineta`).
+  - Added `tools/install-mac.sh` (detects Apple Silicon even under Rosetta shell, verifies `release.json` SHA-512 using built-in `/usr/bin/osascript` + `shasum -a 512` with zero Xcode CLT prompt, installs `/Applications/Kineta.app`, clears quarantine via `xattr -cr`, and launches Kineta).
+- **Cross-platform SHA-512 in-app auto-updater** (`src/main/updater.js`, `src/preload/index.js`, `src/renderer/src/ui/account.js`, `src/renderer/src/ui/app.js`, `src/renderer/src/styles/app.css`):
+  - Built `createUpdater` in `src/main/updater.js` (avoids `Squirrel.Mac`'s rejection of ad-hoc signed updates and Windows NSIS working-directory lock): polls `releases/latest/download/release.json` on startup and every 30 min, streams platform/arch assets (`win32-x64`, `darwin-arm64`, `darwin-x64`, `linux-x64`) into `os.tmpdir()/kineta-update`, verifies SHA-512 checksums before staging, pre-extracts + strips quarantine on macOS (`ditto -x -k` + `xattr -cr`), and applies updates in-place with one click (`--updated /S --force-run` from `os.tmpdir()` on Windows; atomic `.app` bundle swap with rollback + `open -n` on macOS).
+  - Wired Spicetify-Dynamic minimal update UI inside `openAccount` (`Check for updates`, live hairline download bar, `Install vX.Y.Z & restart`), `#cloud-dot.has-update` indicator, and non-intrusive toast (deferred until fullscreen Show/DJ closes so active performances are never interrupted).
+- **Automated GitHub Releases on every push to `main`** (`.github/workflows/build.yml`, `tools/make-release-manifest.mjs`):
+  - Made `Varunshetty-anon/kineta` public (per owner confirmation; verified 0 secrets in repo), merged PRs #1 and #2, auto-versioned CI builds (`1.0.<run_number>`), and added the `release` job that publishes Windows `.exe`, macOS `arm64`/`x64` `.dmg` + `.zip`, `install-mac.sh`, and SHA-512 `release.json` to GitHub Releases on every `main` push.
+- **Verified**: `npm run verify` (`eslint` 0 errors + `test-beat.mjs` pass), `bash -n tools/install-mac.sh`, `npm run build`, live Electron CDP test (`KINETA_DEBUG_PORT=9222`: tampered SHA-512 rejected, valid payload streamed `0 -> 33 -> 100%`, `Update v1.0.99 verified and ready` UI + screenshot inspected, `Show.frame` `0.038 ms`, `0` console errors), and live GitHub Actions Windows + macOS release run.
+
 **2026-11-30 · Antigravity (resumed from Claude's mid-task pause: zero-silence Spotify DRM + Spotify DJ & Concert sets)**
 - **In-app Spotify DRM headers + zero-silence fallback** (`src/main/index.js`, `src/preload/index.js`, `src/renderer/src/sources/spotifyPlayer.js`, `build/vmp-sign.cjs`):
   - Stripped `Electron/` and `Kineta/` tokens from `app.userAgentFallback` and normalized `User-Agent` + `Sec-CH-UA` (`"Google Chrome"`) on `*.spotify.com` / `*.scdn.co` so `spclient.spotify.com/widevine-license` WAF does not reject Electron Client Hints with 403. Updated `build/vmp-sign.cjs` to try both `python3` and `python`.

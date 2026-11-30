@@ -22,7 +22,7 @@ import { LiveDirector } from '../show/live.js'
 import { familyFromTags, FAMILIES } from '../analysis/style.js'
 import { Show } from '../show/show.js'
 import { DJStudio } from '../dj/studio.js'
-import { showOnboarding, openAccount, spotifyShelves, playSpotifyTrack } from './account.js'
+import { showOnboarding, openAccount, refreshAccountUpdate, spotifyShelves, playSpotifyTrack } from './account.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const K = window.kineta
@@ -53,6 +53,7 @@ export class App {
     this.bgFlip = false
     this.loadingId = null
     this.spPkce = { connected: false, clientId: '', updatedAt: 0, lastCount: 0 }
+    this.updateState = { state: 'idle', currentVersion: '', version: null, progress: 0, error: null }
   }
 
   get activeMixer() {
@@ -92,6 +93,13 @@ export class App {
     this.setAutomix(!!savedAm?.on, false)
     this.automix.start()
     this.spPkce = await getSpotifyPkceStatus().catch(() => ({ connected: false, clientId: '', updatedAt: 0, lastCount: 0 }))
+    K?.getUpdateStatus?.()
+      .then((st) => st && this.onUpdateStatus(st))
+      .catch(() => {})
+    K?.onUpdateStatus?.((st) => this.onUpdateStatus(st))
+    K?.onUpdateManualCheck?.(() => {
+      this._manualUpdateCheck = true
+    })
     K?.onFullscreen?.((v) => document.body.classList.toggle('is-fs', v))
     document.addEventListener(
       'error',
@@ -974,6 +982,12 @@ export class App {
     document.body.classList.remove('show-open')
     K?.toggleFullscreen(false)
     if (this.mode === 'live') this.stopLive()
+    if (this._pendingUpdateToast && this.updateState?.state === 'ready') {
+      const ver = this.updateState.version
+      this._pendingUpdateToast = null
+      this._toastedUpdateVer = ver
+      this.toast(`Kineta v${ver} ready`, { label: 'Install & restart', fn: () => this.installAppUpdate() }, 12000)
+    }
   }
 
   onShowAction(a) {
@@ -1479,11 +1493,53 @@ export class App {
     this.mode = 'idle'
   }
 
+  // ---------------------------------------------------------------- in-app updates
+  onUpdateStatus(st) {
+    if (!st) return
+    this.updateState = st
+    refreshAccountUpdate(this)
+    const dot = $('#cloud-dot')
+    if (dot) dot.classList.toggle('has-update', st.state === 'ready')
+    const btn = $('#btn-cloud')
+    if (btn) {
+      btn.title = st.state === 'ready' ? `Update v${st.version} ready — click to install` : 'Cloud sync'
+    }
+    if (st.state === 'ready' && st.version && this._toastedUpdateVer !== st.version) {
+      this._manualUpdateCheck = false
+      if (this.show.isOpen) {
+        this._pendingUpdateToast = st.version
+      } else if (document.querySelector('.account-panel')) {
+        this._toastedUpdateVer = st.version
+      } else {
+        this._toastedUpdateVer = st.version
+        this.toast(`Kineta v${st.version} ready`, { label: 'Install & restart', fn: () => this.installAppUpdate() }, 12000)
+      }
+    } else if (st.state === 'up-to-date' && this._manualUpdateCheck) {
+      this._manualUpdateCheck = false
+      this.toast(`Kineta v${st.currentVersion || '1.0.0'} is up to date`)
+    } else if (st.state === 'error' && this._manualUpdateCheck) {
+      this._manualUpdateCheck = false
+      this.toast(st.error || 'Update check failed')
+    }
+  }
+
+  async checkAppUpdate() {
+    this._manualUpdateCheck = true
+    await K?.checkForUpdates?.({ manual: true })
+  }
+
+  async installAppUpdate() {
+    if (this.updateState?.state !== 'ready') return
+    this.toast(`Installing Kineta v${this.updateState.version} · restarting…`, null, 8000)
+    const res = await K?.installUpdate?.()
+    if (res && !res.ok) this.toast(res.error || 'Could not start update installer')
+  }
+
   // ---------------------------------------------------------------- cloud sync
   onCloudStatus({ status, error, user, diag }) {
     const label = { off: 'Account', 'signed-out': 'Sign in', connecting: 'Connecting', ready: this.cloud?.session?.user?.email?.split('@')[0] || 'Synced', error: 'Sync paused' }[status] || 'Account'
     $('#cloud-label').textContent = label
-    $('#cloud-dot').className = status
+    $('#cloud-dot').className = this.updateState?.state === 'ready' ? `${status} has-update` : status
     const st = document.querySelector('.cloud-panel .cp-status')
     if (st) st.textContent = status === 'ready' ? `Connected${user?.email ? ' as ' + user.email : user?.anonymous ? ' (anonymous)' : ''}` : error || label
     const d = diag || this.cloud?.diag

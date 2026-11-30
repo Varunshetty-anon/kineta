@@ -36,6 +36,20 @@ const api = {
     const fn = (_e, d) => cb(d)
     ipcRenderer.on('spotify:drm', fn)
     return () => ipcRenderer.removeListener('spotify:drm', fn)
+  },
+
+  getUpdateStatus: () => ipcRenderer.invoke('updater:status'),
+  checkForUpdates: (opts) => ipcRenderer.invoke('updater:check', opts),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+  onUpdateStatus: (cb) => {
+    const fn = (_e, st) => cb(st)
+    ipcRenderer.on('update:status', fn)
+    return () => ipcRenderer.removeListener('update:status', fn)
+  },
+  onUpdateManualCheck: (cb) => {
+    const fn = () => cb()
+    ipcRenderer.on('update:manual-check', fn)
+    return () => ipcRenderer.removeListener('update:manual-check', fn)
   }
 }
 

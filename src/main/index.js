@@ -2,6 +2,7 @@ import {
   app,
   shell,
   BrowserWindow,
+  Menu,
   ipcMain,
   session,
   desktopCapturer,
@@ -19,6 +20,7 @@ import fs from 'fs/promises'
 import fsSync from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { createUpdater } from './updater.js'
 
 const APP_NAME = 'Kineta'
 const AUDIO_EXT = new Set(['.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.webm'])
@@ -737,7 +739,66 @@ app.whenReady().then(async () => {
     }
   })
 
+  const updater = createUpdater({ getWindow: () => mainWindow })
+  ipcMain.handle('updater:status', () => updater.getStatus())
+  ipcMain.handle('updater:check', (_e, opts = {}) =>
+    updater.checkForUpdates({ manual: opts.manual !== false })
+  )
+  ipcMain.handle('updater:install', () => updater.installUpdate())
+
+  if (process.platform === 'darwin') {
+    const menuTemplate = [
+      {
+        label: APP_NAME,
+        submenu: [
+          { role: 'about' },
+          {
+            label: 'Check for Updates…',
+            click: () => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('update:manual-check')
+              }
+              updater.checkForUpdates({ manual: true }).catch(() => {})
+            }
+          },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit' }
+        ]
+      },
+      { role: 'editMenu' },
+      {
+        label: 'View',
+        submenu: [
+          {
+            label: 'Toggle Full Screen',
+            accelerator: 'Ctrl+Command+F',
+            click: () => {
+              if (!mainWindow) return
+              const next = !mainWindow.isSimpleFullScreen()
+              mainWindow.setSimpleFullScreen(next)
+              mainWindow.webContents.send('window:fullscreen', next)
+            }
+          },
+          ...(is.dev || process.env.KINETA_DEBUG_PORT
+            ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }]
+            : [])
+        ]
+      },
+      { role: 'windowMenu' }
+    ]
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate))
+  }
+
   createWindow()
+  updater.startAutoCheck()
+
+  app.on('before-quit', () => updater.stopAutoCheck())
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -749,3 +810,4 @@ app.on('window-all-closed', () => {
   stopNowPlaying()
   if (process.platform !== 'darwin') app.quit()
 })
+
