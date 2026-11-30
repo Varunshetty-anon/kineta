@@ -14,12 +14,18 @@ exports.default = async function vmpSign(context) {
   const plat = context.electronPlatformName
   if ((plat === 'win32' && hook !== 'afterSign') || (plat === 'darwin' && hook !== 'afterPack')) return
   const dir = context.appOutDir
-  try {
-    execSync(`python -m castlabs_evs.vmp sign-pkg "${dir}"`, { stdio: 'inherit' })
-    console.log('[vmp] signed', dir)
-  } catch (err) {
-    console.warn('[vmp] not signed (in-app Spotify audio will fall back to the Spotify app):', err.message)
+  const py = plat === 'win32' ? ['python', 'python3'] : ['python3', 'python']
+  let lastErr = null
+  for (const bin of py) {
+    try {
+      execSync(`${bin} -m castlabs_evs.vmp sign-pkg "${dir}"`, { stdio: 'inherit' })
+      console.log('[vmp] signed', dir)
+      return
+    } catch (err) {
+      lastErr = err
+    }
   }
+  console.warn('[vmp] not signed (in-app Spotify audio will fall back to the Spotify app):', lastErr?.message)
 }
 
 exports.afterPack = (ctx) => {

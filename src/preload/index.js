@@ -31,7 +31,12 @@ const api = {
   openExternal: (url) => ipcRenderer.invoke('shell:open', url),
   spotifyPlaylistMeta: (url) => ipcRenderer.invoke('spotify:playlist-meta', url),
   spotifyPkceAuth: (clientId) => ipcRenderer.invoke('spotify:pkce-auth', clientId),
-  spotifyPkceRefresh: (clientId, refreshToken) => ipcRenderer.invoke('spotify:pkce-refresh', clientId, refreshToken)
+  spotifyPkceRefresh: (clientId, refreshToken) => ipcRenderer.invoke('spotify:pkce-refresh', clientId, refreshToken),
+  onSpotifyDrm: (cb) => {
+    const fn = (_e, d) => cb(d)
+    ipcRenderer.on('spotify:drm', fn)
+    return () => ipcRenderer.removeListener('spotify:drm', fn)
+  }
 }
 
 if (process.contextIsolated) {

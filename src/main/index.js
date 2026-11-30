@@ -361,6 +361,10 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Clean Chrome User-Agent so Spotify's Web Playback SDK & widevine-license WAF accept the embedded player
+  const chromeMajor = (process.versions.chrome || '142').split('.')[0]
+  const cleanUa = app.userAgentFallback.replace(/\s+(Kineta|Electron)\/\S+/gi, '')
+  app.userAgentFallback = cleanUa
   // castLabs Electron (Widevine): the DRM module must be ready before Spotify's in-app player can play.
   // `components` only exists in the castLabs build; plain Electron skips this.
   if (components?.whenReady) {
@@ -370,6 +374,31 @@ app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.kineta.app')
   await ensureDirs()
   pruneCache().catch(() => {})
+
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['*://*.spotify.com/*', '*://*.scdn.co/*'] },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders, 'User-Agent': cleanUa }
+      if (headers['Sec-CH-UA'] || headers['sec-ch-ua']) {
+        const ch = `"Google Chrome";v="${chromeMajor}", "Chromium";v="${chromeMajor}", "Not_A Brand";v="24"`
+        if (headers['sec-ch-ua']) headers['sec-ch-ua'] = ch
+        else headers['Sec-CH-UA'] = ch
+      }
+      callback({ requestHeaders: headers })
+    }
+  )
+
+  session.defaultSession.webRequest.onCompleted(
+    { urls: ['*://*.spotify.com/*widevine-license*'] },
+    (details) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('spotify:drm', {
+          ok: details.statusCode >= 200 && details.statusCode < 300,
+          status: details.statusCode
+        })
+      }
+    }
+  )
 
   // kmedia://file/<encoded absolute path>  -> streams local audio / covers with range support
   protocol.handle('kmedia', async (request) => {
@@ -395,6 +424,12 @@ app.whenReady().then(async () => {
     if (process.platform === 'darwin') {
       const next = typeof force === 'boolean' ? force : !mainWindow.isSimpleFullScreen()
       mainWindow.setSimpleFullScreen(next)
+      mainWindow.webContents.send('window:fullscreen', next)
+      return next
+    }
+    if (process.platform === 'linux' && !process.env.XDG_CURRENT_DESKTOP) {
+      const next = typeof force === 'boolean' ? force : !mainWindow._headlessFs
+      mainWindow._headlessFs = next
       mainWindow.webContents.send('window:fullscreen', next)
       return next
     }

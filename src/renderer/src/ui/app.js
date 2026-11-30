@@ -4,13 +4,16 @@ import { icon, logo } from './icons.js'
 import { paletteFromImage } from './palette.js'
 import { formatTime, escapeHtml, clamp, todayKey, hashString, debounce, normTitle } from '../core/util.js'
 import { prepareProgram } from '../core/prepare.js'
+import { prepareStreamProgram } from '../core/streamPrep.js'
 import { LyricsFlow } from '../lyrics/flow.js'
 import { buildTimeline } from '../lyrics/timeline.js'
 import { fetchLyrics, parseUserLyrics } from '../lyrics/fetch.js'
 import { planSet, VIBES } from '../dj/planner.js'
 import { DJMixer } from '../dj/mixer.js'
+import { StreamDJMixer } from '../dj/streamMixer.js'
 import { buildAutomixPlaylists, AutomixController } from '../dj/automix.js'
-import { importSpotifyUrl, importSpotifyJsonFile, connectSpotifyPkce, refreshSpotifyPkce, getSpotifyPkceStatus, disconnectSpotifyPkce } from '../sources/spotify.js'
+import { importSpotifyUrl, importSpotifyJsonFile, connectSpotifyPkce, refreshSpotifyPkce, getSpotifyPkceStatus, disconnectSpotifyPkce, getSpotifyLibrary, spotifyRemoteControls } from '../sources/spotify.js'
+import { playerControls, playerInfo } from '../sources/spotifyPlayer.js'
 import { Director } from '../show/director.js'
 import { genome } from '../show/genome.js'
 import { groq } from '../ai/groq.js'
@@ -20,7 +23,6 @@ import { familyFromTags, FAMILIES } from '../analysis/style.js'
 import { Show } from '../show/show.js'
 import { DJStudio } from '../dj/studio.js'
 import { showOnboarding, openAccount, spotifyShelves, playSpotifyTrack } from './account.js'
-import { getSpotifyLibrary } from '../sources/spotify.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const K = window.kineta
@@ -34,6 +36,7 @@ export class App {
     this.taste = taste
     this.show = new Show($('#show'), engine)
     this.mixer = new DJMixer(engine, lib, this.show)
+    this.streamMixer = new StreamDJMixer(engine, this.show, () => this.spLib)
     this.automix = new AutomixController({ engine, lib, app: this, show: this.show })
     this.automixOn = false
     this.view = { name: 'home' }
@@ -41,6 +44,8 @@ export class App {
     this.fwd = []
     this.queue = []
     this.qi = -1
+    this.spQueue = []
+    this.spQi = -1
     this.mode = 'idle' // idle | track | dj | live
     this.prog = null
     this.panelOn = true
@@ -48,6 +53,10 @@ export class App {
     this.bgFlip = false
     this.loadingId = null
     this.spPkce = { connected: false, clientId: '', updatedAt: 0, lastCount: 0 }
+  }
+
+  get activeMixer() {
+    return this.streamMixer.running ? this.streamMixer : this.mixer
   }
 
   async init() {
@@ -61,7 +70,7 @@ export class App {
     bus.on('status', (s) => this.setStatus(s))
     bus.on('deck:ended', (deck) => this.onEnded(deck))
     bus.on('show:action', (a) => this.onShowAction(a))
-    bus.on('show:seek', (f) => this.seekTo(f * (this.engine.active.duration || 0)))
+    bus.on('show:seek', (f) => this.seekTo(f * (this.currentDuration() || 0)))
     bus.on('dj:track', ({ prog }) => this.onDjTrack(prog))
     bus.on('dj:switch', (v) => this.startDJ(v))
     bus.on('dj:end', () => this.toast('Set complete'))
@@ -175,8 +184,10 @@ export class App {
     }
     const vol = $('#pl-volume')
     vol.oninput = () => {
-      this.engine.setVolume(Number(vol.value))
-      $('#pl-vol').innerHTML = icon(Number(vol.value) < 0.01 ? 'mute' : 'volume', 18)
+      const v = Number(vol.value)
+      this.engine.setVolume(v)
+      if (playerInfo().deviceId) playerControls.setVolume(v)
+      $('#pl-vol').innerHTML = icon(v < 0.01 ? 'mute' : 'volume', 18)
     }
     $('#pl-vol').onclick = () => {
       vol.value = Number(vol.value) > 0.01 ? 0 : 0.9
@@ -185,7 +196,7 @@ export class App {
     const bar = $('#pl-seekbar')
     bar.addEventListener('click', (e) => {
       const r = bar.getBoundingClientRect()
-      this.seekTo(clamp((e.clientX - r.left) / r.width) * (this.engine.active.duration || 0))
+      this.seekTo(clamp((e.clientX - r.left) / r.width) * (this.currentDuration() || 0))
     })
     $('#lrc-input').addEventListener('change', (e) => this.loadUserLyrics(e.target.files?.[0]))
     $('#sp-json-input').addEventListener('change', async (e) => {
@@ -291,8 +302,11 @@ export class App {
     const local = all.filter((t) => t.source === 'local')
     const fresh = all.filter((t) => t.freshDay === todayKey())
     const plan = this.studio?.state.current?.plan || this.todayPlan('auto')
-    const planTracks = plan ? plan.steps.map((s) => this.lib.get(s.id)).filter(Boolean) : []
+    const streamMap = new Map((plan?.streamTracks || []).map((t) => [t.id, t]))
+    const planTracks = plan ? plan.steps.map((s) => this.lib.get(s.id) || streamMap.get(s.id)).filter(Boolean) : []
     const mosaic = planTracks.slice(0, 4)
+    const hasSp = Boolean(this.spLib?.top?.length || this.spLib?.liked?.length)
+    const canStartDj = Boolean(plan || hasSp)
     const building = all.filter((t) => t.state === 'analyzing' || t.state === 'queued').length
     const fams = FAMILY_ORDER.filter((f) => ready.some((t) => this.familyOf(t) === f))
     const forYou = this.taste.learned > 2 ? ready.map((t) => [t, this.taste.score(t)]).filter(([, s]) => s > 0.02).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([t]) => t) : []
@@ -302,8 +316,8 @@ export class App {
         <div class="hero-card" id="hero-dj">
           <div class="mosaic">${[0, 1, 2, 3]
             .map((i) => {
-              const t = mosaic[i]
-              const src = t?.coverSrc || t?.coverUrl || ''
+              const t = mosaic[i] || (hasSp ? (this.spLib.top || this.spLib.liked)[i] : null)
+              const src = t?.coverSrc || t?.coverUrl || t?.cover || ''
               return `<div class="mosaic-cell">${src ? `<img src="${src}" alt="">` : ''}</div>`
             })
             .join('')}</div>
@@ -311,10 +325,10 @@ export class App {
             <div class="eyebrow">${plan ? escapeHtml(plan.label) + ' · Today' : building ? 'Building' : 'DJ'}</div>
             <h1>${plan ? escapeHtml(plan.title) : "Today's show"}</h1>
             <div class="hero-sub">${
-              plan ? `${planTracks.length} tracks &middot; ${escapeHtml(this.planSummary(planTracks))}` : building ? `Preparing ${building} tracks` : 'Add music to start'
+              plan ? `${planTracks.length} tracks &middot; ${escapeHtml(this.planSummary(planTracks))}` : building ? `Preparing ${building} tracks` : hasSp ? 'Ready to mix your Spotify library' : 'Add music to start'
             }</div>
             <div class="hero-actions">
-              <button class="play-btn lg" data-vibe="auto" ${plan ? '' : 'disabled'} title="Start">${icon('play', 22)}</button>
+              <button class="play-btn lg" data-vibe="auto" ${canStartDj ? '' : 'disabled'} title="Start">${icon('play', 22)}</button>
               <div class="vibes">${Object.entries(VIBES)
                 .filter(([k]) => k !== 'auto')
                 .map(([k, v]) => `<button class="chip" data-vibe="${k}">${v.label}</button>`)
@@ -329,7 +343,7 @@ export class App {
       ${local.length ? this.shelf('On this PC', local, 'local') : ''}
       ${fresh.length ? this.shelf('Fresh today', fresh.slice(0, 18), 'discover') : ''}
       ${fams.map((f) => this.shelf(FAMILIES[f].label, ready.filter((t) => this.familyOf(t) === f).slice(0, 14), null, f)).join('')}
-      ${!all.length ? `<div class="empty"><p>Your library is empty.</p><button class="pill-btn" id="empty-add">${icon('folder', 16)}<span>Add a folder</span></button><button class="pill-btn ghost" id="empty-find">${icon('globe', 16)}<span>Find new music</span></button></div>` : ''}
+      ${!all.length && !hasSp ? `<div class="empty"><p>Your library is empty.</p><button class="pill-btn" id="empty-add">${icon('folder', 16)}<span>Add a folder</span></button><button class="pill-btn ghost" id="empty-find">${icon('globe', 16)}<span>Find new music</span></button></div>` : ''}
     `
     $('#empty-add')?.addEventListener('click', () => this.lib.addFolder())
     $('#empty-find')?.addEventListener('click', () => this.lib.refreshDiscovery(true))
@@ -464,7 +478,6 @@ export class App {
         if (t) this.playTrack(t, list)
       })
     )
-    // Spotify-only songs: play in the user's Spotify app, Kineta follows with the live show
     view.querySelectorAll('[data-sp-play], .sp-card').forEach((b) =>
       b.addEventListener('click', (e) => {
         e.stopPropagation()
@@ -488,12 +501,12 @@ export class App {
 
   bindCards() {
     const view = $('#view')
-    const cards = [...view.querySelectorAll('.card')]
+    const cards = [...view.querySelectorAll('.card:not(.sp-card)')]
     cards.forEach((c) => {
       c.addEventListener('click', (e) => {
         if (e.target.closest('[data-play]')) return
         const t = this.lib.get(c.dataset.id)
-        const row = [...c.parentElement.querySelectorAll('.card')].map((x) => this.lib.get(x.dataset.id)).filter(Boolean)
+        const row = [...c.parentElement.querySelectorAll('.card:not(.sp-card)')].map((x) => this.lib.get(x.dataset.id)).filter(Boolean)
         if (t) this.playTrack(t, row)
       })
     })
@@ -501,9 +514,22 @@ export class App {
       b.addEventListener('click', (e) => {
         e.stopPropagation()
         const card = b.closest('.card')
-        const row = [...card.parentElement.querySelectorAll('.card')].map((x) => this.lib.get(x.dataset.id)).filter(Boolean)
+        const row = [...card.parentElement.querySelectorAll('.card:not(.sp-card)')].map((x) => this.lib.get(x.dataset.id)).filter(Boolean)
         const t = this.lib.get(b.dataset.play)
         if (t) this.playTrack(t, row)
+      })
+    )
+    // Spotify shelf cards on Home: play inside Kineta when DRM permits or seamlessly via Spotify app
+    view.querySelectorAll('.sp-card').forEach((c) =>
+      c.addEventListener('click', (e) => {
+        e.stopPropagation()
+        playSpotifyTrack(this, c.dataset.sp)
+      })
+    )
+    view.querySelectorAll('[data-sp-play]').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation()
+        playSpotifyTrack(this, b.dataset.spPlay)
       })
     )
   }
@@ -717,10 +743,23 @@ export class App {
     }
   }
 
+  _cancelPendingSpotify() {
+    this._spPlaySeq = (this._spPlaySeq || 0) + 1
+    clearTimeout(this._spStartTimer)
+  }
+
+  currentDuration() {
+    if (this.mode === 'live') return this.show.live?.duration || 0
+    if (this.mode === 'dj' && this.streamMixer.running) return this.streamMixer.current?.duration || 0
+    return this.engine.active.duration || 0
+  }
+
   async playTrack(t, list = null, openShow = false) {
+    this._cancelPendingSpotify()
     this.automix?.cancelTransition()
     if (this.mode === 'dj') this.stopDJ()
     if (this.mode === 'live') this.stopLive()
+    playerControls.pause()
     if (list) {
       this.queue = list.map((x) => x.id)
       this.qi = this.queue.indexOf(t.id)
@@ -753,11 +792,31 @@ export class App {
   }
 
   togglePlay() {
-    if (this.mode === 'live') return
+    if (this.mode === 'dj' && this.streamMixer.running) {
+      this.streamMixer.togglePlay()
+      return
+    }
+    if (this.mode === 'live') {
+      const lp = this.show.live
+      if (!lp) return
+      const nextPlaying = lp.playing === false
+      lp.playing = nextPlaying
+      this._liveSetPlaying?.(nextPlaying)
+      if (playerInfo().deviceId) playerControls.toggle()
+      else if (this.spPkce?.connected) {
+        if (nextPlaying) spotifyRemoteControls.resume()
+        else spotifyRemoteControls.pause()
+      }
+      return
+    }
     const d = this.engine.active
     if (!this.prog) {
       const first = this.lib.all().find((t) => t.state === 'ready') || this.lib.all()[0]
       if (first) this.playTrack(first, this.lib.all())
+      else {
+        const spFirst = this.spLib?.top?.[0] || this.spLib?.liked?.[0]
+        if (spFirst) playSpotifyTrack(this, spFirst.sid)
+      }
       return
     }
     this.engine.resume()
@@ -766,15 +825,36 @@ export class App {
   }
 
   seekTo(t) {
+    const sec = Math.max(0, t)
+    if (this.mode === 'dj' && this.streamMixer.running) {
+      this.streamMixer.seek(sec)
+      return
+    }
+    if (this.mode === 'live') {
+      this._liveSeek?.(sec)
+      if (playerInfo().deviceId) playerControls.seek(sec * 1000)
+      else if (this.spPkce?.connected) spotifyRemoteControls.seek(sec * 1000)
+      return
+    }
     if (this.mode !== 'track') return
     this.automix?.cancelTransition()
-    this.engine.active.seek(Math.max(0, t))
+    this.engine.active.seek(sec)
   }
 
   next() {
     if (this.mode === 'dj') {
       if (this.prog) this.taste.djSkip(this.prog.track)
-      return this.mixer.forceNext()
+      return this.activeMixer.forceNext()
+    }
+    if (this.mode === 'live') {
+      if (this.spQueue?.length && this.spQi >= 0) {
+        this.spQi = (this.spQi + 1) % this.spQueue.length
+        const nxt = this.spQueue[this.spQi]
+        if (nxt?.sid) return playSpotifyTrack(this, nxt.sid, this.spQueue)
+      }
+      if (playerInfo().deviceId) return playerControls.next()
+      if (this.spPkce?.connected) return spotifyRemoteControls.next()
+      return
     }
     this.taste.endListen('skip')
     if (!this.queue.length) return
@@ -784,6 +864,18 @@ export class App {
   }
 
   prev() {
+    if (this.mode === 'live') {
+      const cur = this.show.live?.clock?.() || 0
+      if (cur > 4) return this.seekTo(0)
+      if (this.spQueue?.length && this.spQi >= 0) {
+        this.spQi = (this.spQi - 1 + this.spQueue.length) % this.spQueue.length
+        const prv = this.spQueue[this.spQi]
+        if (prv?.sid) return playSpotifyTrack(this, prv.sid, this.spQueue)
+      }
+      if (playerInfo().deviceId) return playerControls.prev()
+      if (this.spPkce?.connected) return spotifyRemoteControls.prev()
+      return
+    }
     if (this.mode !== 'track') return
     if (this.engine.active.time > 4) return this.seekTo(0)
     if (!this.queue.length) return
@@ -877,6 +969,7 @@ export class App {
   }
 
   closeShow() {
+    this._cancelPendingSpotify()
     this.show.close()
     document.body.classList.remove('show-open')
     K?.toggleFullscreen(false)
@@ -890,12 +983,12 @@ export class App {
     if (a === 'play') return this.togglePlay()
     if (a === 'next') return this.next()
     if (a === 'prev') return this.prev()
-    if (a === 'dj-drop' && this.mode === 'dj') return this.mixer.forceNext('drop_swap')
+    if (a === 'dj-drop' && this.mode === 'dj') return this.activeMixer.forceNext('drop_swap')
     if (a === 'reroll') return this.rerollShow()
   }
 
   rerollShow() {
-    const p = this.prog
+    const p = this.mode === 'live' ? this.show.live : this.prog
     if (!p?.analysis || !p?.director) return
     const prevWorld = p.director.world
     genome.learn({ world: prevWorld, watched: 10, duration: 180, exitedEarly: true })
@@ -903,7 +996,8 @@ export class App {
     p.brief = null
     p.fontOverride = null
     p.director = new Director({ analysis: p.analysis, style: p.style, timeline: p.timeline, track: p.track, avoidWorlds: [prevWorld] })
-    this.show.applyProgram(p)
+    if (this.mode === 'live') this.show.setLive(p)
+    else this.show.applyProgram(p)
     this.toast(`Remix look · ${p.director.W?.label || p.director.world}`)
   }
 
@@ -1029,6 +1123,7 @@ export class App {
   }
 
   async _startDJ(vibe) {
+    this._cancelPendingSpotify()
     this.automix?.cancelTransition()
     if (this.mode === 'live') this.stopLive()
     this._plans = {}
@@ -1036,37 +1131,78 @@ export class App {
     this.recentArchs = (await db.get('kv', 'dj-archs').catch(() => null)) || []
     let plan = null
     let studioSet = null
+    const ready = this.lib.all().filter((t) => t.state === 'ready')
+    const spPool = this.studio ? await this.studio.streamPool() : []
+
     if (vibe === 'auto' && this.studio) {
       // the studio's current set (rotates only after you have watched it through)
       studioSet = await this.studio.ensure()
       plan = studioSet?.plan || null
     } else if (vibe === 'concert' && this.studio) {
-      const cands = this.studio.concertCandidates(this.lib.all().filter((t) => t.state === 'ready'))
+      const cands = this.studio.concertCandidates(ready, spPool)
       const pick = cands.sort((a, b) => b.tracks.reduce((s, t) => s + this.taste.score(t), 0) - a.tracks.reduce((s, t) => s + this.taste.score(t), 0))[0]
       if (!pick) {
-        this.toast('A concert needs 4 show-ready songs by one artist')
+        this.toast('A concert needs 4 songs by one artist in your library or Spotify')
         return
       }
-      plan = this.studio.planFor({ kind: 'concert', ...pick }, [], Date.now() % 1000)
+      plan = this.studio.planFor({ kind: 'concert', ...pick }, ready, Date.now() % 1000, this.djHistory, spPool)
       if (plan) plan.stage = this.studio.stageFor({ kind: 'concert', ...pick }, plan.id)
       if (plan?.stage?.worlds) plan.worlds = plan.stage.worlds
     }
     if (!plan) plan = this.todayPlan(vibe)
+    if (!plan && spPool.length >= 4) {
+      plan = planSet(spPool, {
+        vibe,
+        day: todayKey(),
+        gen: this._planGen || 0,
+        history: this.djHistory || [],
+        recentArchetypes: this.recentArchs || [],
+        length: Math.min(14, spPool.length),
+        taste: this.lib.tasteWeights(),
+        score: (t) => this.taste.score(t)
+      })
+      if (plan) {
+        const byId = new Map(spPool.map((t) => [t.id, t]))
+        plan.stream = true
+        plan.streamTracks = plan.steps.map((s) => byId.get(s.id)).filter(Boolean)
+        if (this.studio) {
+          plan.stage = this.studio.stageFor({ kind: plan.archetype }, plan.id)
+          if (plan.stage?.worlds) plan.worlds = plan.stage.worlds
+        }
+      }
+    }
     if (!plan) {
-      this.toast('The DJ needs at least 4 show-ready tracks')
+      this.toast('The DJ needs at least 4 show-ready or Spotify tracks')
       return
     }
-    // already in a set: pre-decode incoming genre track while echoing out the active deck for zero-gap drop
+    // already in a set: pre-prepare incoming genre track while handing off the active mixer for zero-gap drop
     let preloaded = null
-    if (this.mode === 'dj' && this.mixer.running) {
+    const prevMixer = this.streamMixer.running ? this.streamMixer : this.mixer.running ? this.mixer : null
+    if (this.mode === 'dj' && prevMixer) {
       this.show.setDjMeta(plan.archetype, VIBES)
-      const firstTrack = this.lib.get(plan.steps[0]?.id)
-      const preloadP = firstTrack
-        ? prepareProgram(this.lib, firstTrack, { preferredWorlds: plan.worlds || null }).catch(() => null)
-        : Promise.resolve(null)
-      ;[, preloaded] = await Promise.all([this.mixer.handoff(), preloadP])
+      let preloadP = Promise.resolve(null)
+      if (plan.stream) {
+        const firstSp = (plan.streamTracks || []).find((t) => t.id === plan.steps[0]?.id) || plan.streamTracks?.[0]
+        if (firstSp) {
+          preloadP = prepareStreamProgram(firstSp, { preferredWorlds: plan.worlds || null, stage: plan.stage || null }).catch(() => null)
+        }
+      } else {
+        const firstTrack = this.lib.get(plan.steps[0]?.id)
+        if (firstTrack) {
+          preloadP = prepareProgram(this.lib, firstTrack, { preferredWorlds: plan.worlds || null, stage: plan.stage || null }).catch(() => null)
+        }
+      }
+      ;[, preloaded] = await Promise.all([prevMixer.handoff(), preloadP])
+      if (prevMixer === this.streamMixer && !plan.stream) this.streamMixer.stop(true)
+      if (prevMixer === this.mixer && plan.stream) this.mixer.stop()
     }
     this.engine.decks.forEach((d) => d.stop())
+    if (!plan.stream) {
+      this.streamMixer.stop(true)
+      playerControls.pause()
+    } else {
+      this.mixer.stop()
+    }
     this.mode = 'dj'
     this.show.setDjMeta(plan.archetype, VIBES)
     this.show.open('dj')
@@ -1074,7 +1210,8 @@ export class App {
     K?.toggleFullscreen(true)
     try {
       this.studio?.beginSession(studioSet) // before start(): the first dj:track event must count
-      await this.mixer.start(plan, preloaded)
+      const targetMixer = plan.stream ? this.streamMixer : this.mixer
+      await targetMixer.start(plan, preloaded)
       const hist = [plan.steps.map((s) => s.id), ...this.djHistory].slice(0, 7)
       this.djHistory = hist
       db.put('kv', 'dj-history', hist)
@@ -1093,6 +1230,7 @@ export class App {
   stopDJ() {
     this.studio?.onSetEnd(false)
     this.mixer.stop()
+    this.streamMixer.stop()
     this.mode = 'idle'
     $('#pl-mode').textContent = ''
   }
@@ -1123,29 +1261,46 @@ export class App {
   }
 
   // ---------------------------------------------------------------- Live
-  async startLive() {
+  async startLive({ spSeed = null } = {}) {
     if (this.mode === 'dj') this.stopDJ()
     this.engine.decks.forEach((d) => d.pause())
     try {
       await this.engine.startLive()
     } catch (err) {
-      console.error(err)
-      // macOS routes system audio through Screen & System Audio Recording permission (macOS 13+)
-      return this.toast(K?.platform === 'darwin' ? 'Allow Kineta in System Settings > Privacy > Screen & System Audio Recording' : 'System audio capture was blocked')
+      console.warn('[live] loopback unavailable:', err?.message || err)
+      // For Spotify songs, the designed stream show + synced lyrics still run on the song's timeline
+      if (!spSeed && !this.spPkce?.connected) {
+        return this.toast(
+          K?.platform === 'darwin'
+            ? 'Allow Kineta in System Settings > Privacy > Screen & System Audio Recording'
+            : 'System audio capture was blocked'
+        )
+      }
     }
     this.mode = 'live'
     const director = new LiveDirector('pop')
-    const np = { title: '', artist: '', position: 0, updated: Date.now(), status: 'Stopped' }
+    const np = { title: '', artist: '', position: 0, updated: Date.now(), status: spSeed ? 'Playing' : 'Stopped' }
     const pal = await paletteFromImage('', 'live')
     const liveProg = {
-      track: { id: 'live', title: 'Live', artist: 'System audio' },
+      track: { id: 'live', title: spSeed?.title || 'Live', artist: spSeed?.artist || 'System audio' },
       director,
       palette: pal,
       coverImg: null,
       timeline: null,
       style: { family: 'pop' },
+      playing: true,
       clock: () => (np.status === 'Playing' ? np.position + (Date.now() - np.updated) / 1000 : np.position),
-      duration: 0
+      duration: spSeed?.durationMs ? spSeed.durationMs / 1000 : 0
+    }
+    this._liveSetPlaying = (playing) => {
+      np.position = liveProg.clock()
+      np.updated = Date.now()
+      np.status = playing ? 'Playing' : 'Paused'
+      liveProg.playing = playing
+    }
+    this._liveSeek = (sec) => {
+      np.position = sec
+      np.updated = Date.now()
     }
     this.show.setLive(liveProg)
     this.show.open('live')
@@ -1165,6 +1320,7 @@ export class App {
         np.updated = at
       }
       np.status = playing ? 'Playing' : 'Paused'
+      liveProg.playing = playing
       if (dur) liveProg.duration = dur
     }
     // one identity per song whichever source reports it (Spotify API vs OS media info used to flip-flop)
@@ -1185,6 +1341,7 @@ export class App {
     this.learnTimer = setInterval(() => {
       if (this.mode !== 'live' || !learn || np.status !== 'Playing') return
       const f = this.show.realtime?.out || {}
+      if (f.rms < 0.003) return
       const t = liveProg.clock()
       learn.samples.push({ t, e: f.energy || f.rms || 0 })
       if (t > 20 && f.bpm) learn.bpms.push(f.bpm)
@@ -1201,8 +1358,7 @@ export class App {
       if (sid) {
         // a Spotify song: build (or load the cached) designed show for it and run it on the song's timeline
         learn = { sid, samples: [], bpms: [], firstKick: null, duration }
-        import('../core/streamPrep.js')
-          .then(({ prepareStreamProgram }) => prepareStreamProgram({ sid, uri, title, artist, album, cover, durationMs: duration * 1000 }))
+        prepareStreamProgram({ sid, uri, title, artist, album, cover, durationMs: duration * 1000 })
           .then((prog) => {
             if (my !== gen || !prog) return
             Object.assign(liveProg, {
@@ -1215,6 +1371,7 @@ export class App {
               coverSrc: prog.coverSrc,
               style: prog.style,
               brief: prog.brief,
+              fontOverride: prog.fontOverride,
               stream: true
             })
             this.show.coverKey = null
@@ -1268,7 +1425,13 @@ export class App {
       this.show.setLive(liveProg)
       this.setNowPlaying({ ...track, coverSrc }, null)
     }
-    // Spotify Web API: poll every 1.5 s while live
+    this._seedLiveTrack = (sp) => {
+      if (!sp?.sid) return
+      setPosition(0, Date.now(), true, (sp.durationMs || 180000) / 1000)
+      applyTrack({ title: sp.title, artist: sp.artist, album: sp.album || '', duration: (sp.durationMs || 180000) / 1000, cover: sp.cover || '', sid: sp.sid, uri: sp.uri || `spotify:track:${sp.sid}` })
+    }
+    if (spSeed) this._seedLiveTrack(spSeed)
+    // Spotify Web API: poll every 700 ms while live
     const sp = await import('../sources/spotify.js')
     clearInterval(this.spPoll)
     if ((await sp.getSpotifyPkceStatus().catch(() => null))?.connected) {
@@ -1277,9 +1440,9 @@ export class App {
         if (this.mode !== 'live') return clearInterval(this.spPoll)
         // playing inside Kineta: read the in-app player directly (exact, no network)
         const inApp = spp.playerPosition()
-        if (inApp && !inApp.paused) {
+        if (inApp) {
           spotifyAt = Date.now()
-          setPosition(inApp.posMs / 1000, Date.now(), true, inApp.durMs / 1000)
+          setPosition(inApp.posMs / 1000, Date.now(), !inApp.paused, inApp.durMs / 1000)
           applyTrack({ title: inApp.track.title, artist: inApp.track.artist, album: inApp.track.album, duration: inApp.durMs / 1000, cover: inApp.track.cover, sid: inApp.track.id, uri: `spotify:track:${inApp.track.id}` })
           return
         }
@@ -1310,6 +1473,9 @@ export class App {
     this.engine.stopLive()
     this.npOff?.()
     clearInterval(this.spPoll)
+    this._seedLiveTrack = null
+    this._liveSetPlaying = null
+    this._liveSeek = null
     this.mode = 'idle'
   }
 
@@ -1475,18 +1641,20 @@ export class App {
   loop() {
     const tick = () => {
       requestAnimationFrame(tick)
-      if (this.show.isOpen) return this.taste.tick(this.mode !== 'live' && this.engine.active.playing)
+      const streamCur = this.mode === 'dj' && this.streamMixer.running ? this.streamMixer.current : null
+      const activePlaying = streamCur ? streamCur.playing !== false : this.engine.active.playing
+      if (this.show.isOpen) return this.taste.tick(this.mode !== 'live' && activePlaying)
       const d = this.engine.active
-      const playing = this.mode === 'live' || d.playing
-      this.taste.tick(this.mode !== 'live' && d.playing)
+      const playing = this.mode === 'live' ? this.show.live?.playing !== false : activePlaying
+      this.taste.tick(this.mode !== 'live' && activePlaying)
       if (playing !== this._playing) {
         this._playing = playing
         $('#pl-play').innerHTML = icon(playing ? 'pause' : 'play', 18)
         document.body.classList.toggle('is-playing', playing)
       }
       if (this.mode === 'track' || this.mode === 'dj') {
-        const t = d.time
-        const dur = d.duration || 1
+        const t = streamCur ? streamCur.clock?.() || 0 : d.time
+        const dur = (streamCur ? streamCur.duration : d.duration) || 1
         const p = clamp(t / dur)
         this._fill ||= $('#pl-fill')
         this._knob ||= $('#pl-knob')

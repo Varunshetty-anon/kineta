@@ -6,6 +6,7 @@ import { MotionLayer } from './motion.js'
 import { genome } from './genome.js'
 import { memory } from '../ai/memory.js'
 import { Realtime } from '../audio/realtime.js'
+import { syntheticStreamFeats } from '../core/streamPrep.js'
 import { clamp, lerp, formatTime, escapeHtml } from '../core/util.js'
 import { bus } from '../core/bus.js'
 import { icon } from '../ui/icons.js'
@@ -309,12 +310,15 @@ export class Show {
 
     if (this.mode === 'live' && this.live?.stream && this.live?.director) {
       // streamed song (Spotify): the designed show runs on the song's own timeline; beats/energy come live
-      const f = this.realtime.update()
+      const rawF = this.realtime.update()
       prog = this.live
-      feats = f
-      beat = { phase: f.beatPhase, i: f.beatN, len: 60 / f.bpm, since: (f.beatPhase * 60) / f.bpm }
       t = prog.clock ? prog.clock() : 0
       duration = prog.duration || 0
+      const f = rawF.rms >= 0.003 ? rawF : syntheticStreamFeats(prog, t)
+      feats = f
+      beat = prog.learned && prog.analysis?.beats?.length >= 2
+        ? beatAt(prog.analysis.beats, t)
+        : { phase: f.beatPhase, i: f.beatN, len: 60 / f.bpm, since: (f.beatPhase * 60) / f.bpm }
       const r = this._sampleDirector(prog, t, accents)
       look = r.look
       palette = r.palette || prog.palette?.show
@@ -334,6 +338,37 @@ export class Show {
       t = prog?.clock ? prog.clock() : 0
       duration = prog?.duration || 0
       palette = prog?.palette?.show
+    } else if (this.progs[eng.activeIndex]?.stream && this.progs[eng.activeIndex]?.director) {
+      // Stream DJ / Spotify Concert set: single stream on song clock + phrase-aligned visual handovers
+      prog = this.progs[eng.activeIndex]
+      t = (prog.clock ? prog.clock() : 0) + this.offsetMs / 1000
+      duration = prog.duration || 0
+      const rawF = this.realtime.update()
+      const f = rawF.rms >= 0.003 ? rawF : syntheticStreamFeats(prog, t)
+      feats = { ...f }
+      beat = prog.learned && prog.analysis?.beats?.length >= 2
+        ? beatAt(prog.analysis.beats, t)
+        : { phase: f.beatPhase, i: f.beatN, len: 60 / f.bpm, since: (f.beatPhase * 60) / f.bpm }
+      const r = this._sampleDirector(prog, t, accents)
+      look = r.look
+      palette = r.palette || prog.palette?.show
+      const other = this.progs[1 - eng.activeIndex]
+      if (this.mode === 'dj' && this.mixInfo && other?.director) {
+        const m = clamp(this.mixInfo.visual)
+        if (m > 0.001) {
+          const t2 = other.clock ? other.clock() : other.cues?.inPoint || 0
+          const s2 = other.director.sample(t2)
+          look = blendLooks(look.beamsA ? look : { ...look, beamsA: look.beams, beamsB: { ...look.beams, amt: 0 } }, s2.look, m)
+          const f2 = syntheticStreamFeats(other, t2)
+          for (const k of ENV_KEYS) feats[k] = lerp(feats[k] ?? 0, f2[k] ?? 0, m)
+          const p2 = other.palette.show
+          palette = { ...palette, c0: mixCol(palette.c0, p2.c0, m), c1: mixCol(palette.c1, p2.c1, m), c2: mixCol(palette.c2, p2.c2, m), c3: mixCol(palette.c3, p2.c3, m), bg: mixCol(palette.bg, p2.bg, m) }
+          if (m > 0.5 && this.coverKey !== other.track.id) {
+            this.renderer.setCover(other.coverImg || null, other.palette?.show)
+            this.coverKey = other.track.id
+          }
+        }
+      }
     } else {
       const deck = eng.active
       prog = this.progs[eng.activeIndex]
@@ -578,7 +613,7 @@ export class Show {
         this.hud.dur.textContent = formatTime(duration)
         this.hud.fill.style.transform = `scaleX(${clamp(t / duration).toFixed(4)})`
       }
-      const playing = this.mode === 'live' ? true : eng.active.playing
+      const playing = this.mode === 'live' ? prog?.playing !== false : prog?.stream ? prog.playing !== false : eng.active.playing
       if (playing !== this._hudPlaying) {
         this._hudPlaying = playing
         this.hud.play.innerHTML = icon(playing ? 'pause' : 'play')

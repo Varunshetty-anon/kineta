@@ -408,6 +408,9 @@ export async function connectSpotifyPkce(clientId, { lib, taste }) {
     lastCount: 0
   }
   await db.put('kv', PKCE_KV_KEY, rec)
+  import('./spotifyPlayer.js')
+    .then((m) => m.resetPlayerDrm?.())
+    .catch(() => {})
   const sync = await syncSpotifyWithToken(rec.accessToken, { lib, taste })
   if (sync.ok) {
     rec.lastCount = sync.count
@@ -469,15 +472,17 @@ async function spotifyToken() {
 }
 
 // Songs that only exist on Spotify play in the user's own Spotify app (legal, full quality, their account);
-// Kineta follows along in Live mode with the show + synced lyrics. Premium can be started remotely; otherwise
-// the track is opened in the Spotify app.
-export async function playOnSpotify(track) {
+// Kineta follows along in Live/DJ mode with the show + synced lyrics. Premium can be started remotely (including
+// directly at a phrase cue positionMs); otherwise the track is opened in the Spotify app.
+export async function playOnSpotify(track, { positionMs = 0 } = {}) {
   const token = await spotifyToken()
-  const play = () =>
-    fetch('https://api.spotify.com/v1/me/player/play', {
+  const payload = { uris: [track.uri] }
+  if (positionMs > 0) payload.position_ms = Math.round(positionMs)
+  const play = (devId = '') =>
+    fetch(`https://api.spotify.com/v1/me/player/play${devId ? `?device_id=${encodeURIComponent(devId)}` : ''}`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uris: [track.uri] })
+      body: JSON.stringify(payload)
     }).catch(() => ({ ok: false, status: 0 }))
   if (token) {
     let r = await play()
@@ -494,13 +499,9 @@ export async function playOnSpotify(track) {
         const d = await fetch('https://api.spotify.com/v1/me/player/devices', { headers: { Authorization: `Bearer ${token}` } })
           .then((x) => x.json())
           .catch(() => null)
-        const dev = (d?.devices || []).find((x) => x.type === 'Computer') || d?.devices?.[0]
+        const dev = (d?.devices || []).find((x) => x.name !== 'Kineta' && x.type === 'Computer') || (d?.devices || []).find((x) => x.name !== 'Kineta')
         if (!dev) continue
-        r = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(dev.id)}`, {
-          method: 'PUT',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uris: [track.uri] })
-        }).catch(() => ({ ok: false, status: 0 }))
+        r = await play(dev.id)
         if (r.ok || r.status === 204) return { ok: true, mode: 'remote' }
         if (r.status === 403) return { ok: true, mode: 'opened', premium: false }
       }
@@ -508,6 +509,29 @@ export async function playOnSpotify(track) {
   }
   K?.openExternal?.(track.uri)
   return { ok: true, mode: 'opened' }
+}
+
+async function spPlayerCmd(method, path, body = null) {
+  const token = await spotifyToken()
+  if (!token) return false
+  const r = await fetch(`https://api.spotify.com/v1/me/player${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  }).catch(() => null)
+  return Boolean(r && (r.ok || r.status === 204))
+}
+
+export const spotifyRemoteControls = {
+  pause: () => spPlayerCmd('PUT', '/pause'),
+  resume: () => spPlayerCmd('PUT', '/play'),
+  next: () => spPlayerCmd('POST', '/next'),
+  prev: () => spPlayerCmd('POST', '/previous'),
+  seek: (ms) => spPlayerCmd('PUT', `/seek?position_ms=${Math.max(0, Math.round(ms))}`),
+  setVolume: (pct) => spPlayerCmd('PUT', `/volume?volume_percent=${Math.max(0, Math.min(100, Math.round(pct)))}`)
 }
 
 // Exactly what Spotify is playing right now and where (millisecond position, measured at the request midpoint so
