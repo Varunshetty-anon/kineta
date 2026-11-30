@@ -19,7 +19,10 @@ if (!target) {
 const exe = target.endsWith('.app') ? path.join(target, 'Contents', 'MacOS', 'Kineta') : target
 const PORT = 9333
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'kineta-smoke-'))
-const app = spawn(exe, [], { env: { ...process.env, KINETA_DEBUG_PORT: String(PORT), KINETA_USER_DATA: profile }, stdio: 'ignore' })
+const app = spawn(exe, [], {
+  env: { ...process.env, KINETA_DEBUG_PORT: String(PORT), KINETA_USER_DATA: profile, KINETA_DISABLE_UPDATER: '1' },
+  stdio: 'ignore'
+})
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const fail = (msg) => {
   console.error('SMOKE FAIL:', msg)

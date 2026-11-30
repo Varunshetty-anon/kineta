@@ -34,7 +34,8 @@ const P = {
   cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"/>',
   panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M5.5 15.5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8.5a2 2 0 0 1 2 2v.5"/>',
-  reroll: '<path d="M3 12a9 9 0 0 1 15.4-6.3L21 8.3M21 3.5v4.8h-4.8M21 12a9 9 0 0 1-15.4 6.3L3 15.7M3 20.5v-4.8h4.8"/>'
+  reroll: '<path d="M3 12a9 9 0 0 1 15.4-6.3L21 8.3M21 3.5v4.8h-4.8M21 12a9 9 0 0 1-15.4 6.3L3 15.7M3 20.5v-4.8h4.8"/>',
+  download: '<path d="M12 4v11M7.5 11L12 15.5 16.5 11M5 19.5h14"/>'
 }
 
 export function icon(name, size = 20, cls = '') {

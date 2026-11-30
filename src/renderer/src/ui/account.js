@@ -113,6 +113,50 @@ export function showOnboarding(app, step = 'signin') {
   else renderSignIn()
 }
 
+export function refreshAccountUpdate(app) {
+  const box = document.querySelector('.account-panel .acc-update')
+  if (!box) return
+  const u = app.updateState || { state: 'idle', currentVersion: '1.0.0', progress: 0 }
+  const cur = u.currentVersion ? `v${u.currentVersion}` : 'Desktop'
+  let sub = 'Automatic updates enabled'
+  let action = `<button class="pill-btn ghost sm acc-up-check">${icon('refresh', 13)}<span>Check for updates</span></button>`
+  let bar = ''
+
+  if (u.state === 'checking') {
+    sub = 'Checking for updates…'
+    action = ''
+  } else if (u.state === 'downloading' || u.state === 'verifying') {
+    const pct = Math.max(0, Math.min(100, Number(u.progress) || 0))
+    sub =
+      u.state === 'verifying'
+        ? `Verifying v${u.version || ''}…`
+        : `Downloading v${u.version || ''} · ${pct}%`
+    action = ''
+    bar = `<div class="acc-up-bar"><i style="transform:scaleX(${(pct / 100).toFixed(3)})"></i></div>`
+  } else if (u.state === 'ready') {
+    sub = `Update v${u.version} verified and ready`
+    action = `<button class="pill-btn sm acc-up-install">${icon('download', 13)}<span>Install v${escapeHtml(u.version)} &amp; restart</span></button>`
+  } else if (u.state === 'installing') {
+    sub = `Installing v${u.version || ''} · restarting…`
+    action = ''
+  } else if (u.state === 'up-to-date') {
+    sub = 'Up to date'
+  } else if (u.state === 'error') {
+    sub = u.error || 'Update check failed'
+    action = `<button class="pill-btn ghost sm acc-up-check">${icon('refresh', 13)}<span>Retry</span></button>`
+  }
+
+  box.innerHTML = `
+    <div class="acc-up-top">
+      <div class="acc-up-meta"><b>Kineta ${escapeHtml(cur)}</b><em>${escapeHtml(sub)}</em></div>
+      ${action}
+    </div>
+    ${bar}`
+
+  box.querySelector('.acc-up-check')?.addEventListener('click', () => app.checkAppUpdate?.())
+  box.querySelector('.acc-up-install')?.addEventListener('click', () => app.installAppUpdate?.())
+}
+
 // ---------------------------------------------------------------- account panel (sidebar)
 export async function openAccount(app) {
   document.querySelector('.cloud-panel')?.remove()
@@ -132,12 +176,14 @@ export async function openAccount(app) {
       <span><i class="${groq.ready ? 'ok' : ''}"></i>AI engine · ${escapeHtml(ai)}</span>
       <span><i class="${sp.connected ? 'ok' : ''}"></i>Spotify${sp.connected ? ` · ${sp.lastCount || 0} songs learned` : ''}</span>
     </div>
+    <div class="acc-update"></div>
     <div class="cp-actions">
       ${signedIn ? '<button class="pill-btn ghost acc-sync">Sync now</button>' : '<button class="pill-btn acc-signin">Sign in</button>'}
       ${sp.connected ? '<button class="pill-btn ghost acc-sp-sync">Refresh Spotify</button><button class="pill-btn ghost acc-sp-off">Disconnect Spotify</button>' : `<button class="pill-btn ${signedIn ? '' : 'ghost'} acc-sp" ${spotifyReady() ? '' : 'disabled'}>Connect Spotify</button>`}
       ${signedIn ? '<button class="pill-btn ghost acc-out">Sign out</button>' : ''}
     </div>`
   document.body.appendChild(p)
+  refreshAccountUpdate(app)
   const done = () => p.remove()
   $('.cp-x', p).onclick = done
   $('.acc-signin', p)?.addEventListener('click', () => {
