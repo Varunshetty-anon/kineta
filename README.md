@@ -315,6 +315,22 @@ techno / dubstep sets; train the Groq models not to hallucinate or slop; better 
   profile (packaged app `%APPDATA%\Kineta` has it, the dev profile does not) - paste it in the AI panel of each.
 
 ### Handoff log (newest first; append here when you stop)
+**2026-11-30 · Claude (PAUSED by owner mid-task: in-app Spotify audio)**
+- Done + verified: designed shows for Spotify songs (`core/streamPrep.js`, show "stream" mode), learning tempo/energy
+  per song while it plays, background `core/showFactory.js` (+ notifications, Spotify re-sync every 3 h), exact
+  now-playing from Spotify, per-line lyric snapping, artist-checked lyrics, AI briefs for live songs.
+- In-app Spotify (Web Playback SDK on castLabs Electron 39.8.10+wvcus): player registers as device "Kineta" and
+  plays, but Spotify's licence server answers `widevine-license ... 403`, so audio is silent. Tried: castLabs EVS
+  account (owner's, credentials cached on this PC only), VMP "streaming" signature on the dev runtime (valid), and
+  "Web Playback SDK" enabled on the Spotify app. Still 403 in DEV. NEXT: test the packaged build
+  `dist/win-unpacked/Kineta.exe` (now correctly VMP-signed: signature verified valid after the afterSign fix) - run it
+  with KINETA_DEBUG_PORT, call spotifyPlayer.playInKineta and check for 403 / rms. If packaged also 403, likely Spotify
+  restricts licences for Development-mode apps -> keep the Spotify-app fallback (works today).
+- Packaging: castLabs mirror is `.../releases/download/` (no trailing v); VMP signing = `build/vmp-after-pack.cjs`
+  (macOS, before codesign) + `build/vmp-after-sign.cjs` (Windows, after signing). CI needs repo secrets
+  EVS_ACCOUNT_NAME + EVS_PASSWD for signed builds (owner must add them; unsigned builds still work).
+- Not built yet: DJ sets for Spotify songs (single stream per account -> volume handovers at phrase points).
+
 **2026-11-30 · Claude (accounts, Spotify, setup)** — owner: "just email and password, no keys; sync songs on every
 device; one-click Spotify; take time to load and build shows with a non-slop progress screen; play my Spotify music".
 - Audience-silhouette layer REMOVED (owner: "AI slop"); listed as slop in `ai/vocab.js` ART_BIBLE.
