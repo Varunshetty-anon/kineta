@@ -468,11 +468,6 @@ export class Show {
     // camera shot (director) + audience + grade
     U.shot = look.shot || 0
     U.shotOff = [look.shotX || 0, look.shotY || 0]
-    U.crowdAmt = look.crowdAmt || 0
-    U.crowdPhones = look.crowdPhones || 0
-    U.crowdArms = look.crowdArms ?? 0.4
-    const dropNow = this.curSection === 'drop' || this.curSection === 'chorus'
-    U.crowdJump = clamp(dropImpact + (dropNow ? kick * 0.6 : 0))
     const tone = TONES[this.world] || TONES.default
     U.toneAmt = tone.amt
     U.toneLo = mixCol(tone.lo, palette.c2, 0.3)
@@ -546,7 +541,6 @@ export class Show {
       info: { title: prog?.track?.title || '', artist: prog?.track?.artist || '', bpm: Math.round(prog?.analysis?.bpm || feats.bpm || 0), key: prog?.analysis?.key || '', world: WORLDS[this.world]?.label || '' },
       section: this.curSection || '',
       lyricOn,
-      crowd: U.crowdAmt,
       burst: accents.burst,
       blocks: accents.blocks,
       font: this.motionFont || "'Unbounded'"

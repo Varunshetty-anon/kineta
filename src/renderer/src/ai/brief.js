@@ -171,9 +171,8 @@ export function validateBrief(raw, prog) {
         .map(([k, v]) => [k, num(v, 0, 1)])
         .filter(([, v]) => v != null)
       const cover = els.find(([k]) => k === 'coverAmt')
-      const crowdEl = els.find(([k]) => k === 'crowdAmt')
       const major = els.filter(([k]) => k !== 'coverAmt' && k !== 'crowdAmt').sort((a, b) => b[1] - a[1]).slice(0, 3)
-      sec.elements = Object.fromEntries([...major, ...(cover ? [cover] : []), ...(crowdEl ? [crowdEl] : [])])
+      sec.elements = Object.fromEntries([...major, ...(cover ? [cover] : [])])
     }
     if (s.beams === null) sec.beams = null
     else if (s.beams && typeof s.beams === 'object') {

@@ -12,6 +12,10 @@ files:
   - '!public/**'
   - '!tools/**'
   - '!supabase/**'
+protocols:
+  - name: Kineta
+    schemes:
+      - kineta
 asarUnpack:
   - resources/**
 win:

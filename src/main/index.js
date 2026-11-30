@@ -9,7 +9,7 @@ import {
   protocol,
   net
 } from 'electron'
-import { join, extname, basename } from 'path'
+import { join, extname, basename, resolve as resolvePath } from 'path'
 import { pathToFileURL } from 'url'
 import { spawn } from 'child_process'
 import crypto from 'crypto'
@@ -46,6 +46,30 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow = null
+
+// ---------------------------------------------------------------- kineta:// links
+// Email links (account confirmation, password reset, magic links) come back as kineta://auth-callback#access_token=...
+// so they open THIS app and sign the user in, on Windows and macOS. One running instance receives them.
+const PROTOCOL = 'kineta'
+let pendingDeepLink = null
+if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [resolvePath(process.argv[1])])
+else app.setAsDefaultProtocolClient(PROTOCOL)
+const deliverDeepLink = (url) => {
+  if (!url || !String(url).startsWith(`${PROTOCOL}://`)) return
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    mainWindow.webContents.send('deeplink', url)
+  } else pendingDeepLink = url
+}
+if (!process.env.KINETA_DEBUG_PORT && !app.requestSingleInstanceLock()) app.quit()
+app.on('second-instance', (_e, argv) => deliverDeepLink(argv.find((a) => String(a).startsWith(`${PROTOCOL}://`))))
+app.on('open-url', (e, url) => {
+  e.preventDefault() // macOS
+  deliverDeepLink(url)
+})
+pendingDeepLink = process.argv.find((a) => String(a).startsWith(`${PROTOCOL}://`)) || null
 
 const paths = {
   get data() {
@@ -316,6 +340,10 @@ function createWindow() {
   })
 
   mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (pendingDeepLink) setTimeout(() => deliverDeepLink(pendingDeepLink), 1500)
+    pendingDeepLink = null
+  })
   mainWindow.on('enter-full-screen', () => mainWindow.webContents.send('window:fullscreen', true))
   mainWindow.on('leave-full-screen', () => mainWindow.webContents.send('window:fullscreen', false))
 
@@ -434,6 +462,21 @@ app.whenReady().then(async () => {
   })
 
   // Generic JSON request (used for cloud sync: Supabase auth + REST)
+  // upload one of the user's own music files to their private cloud bucket (binary body; renderer can't stream files)
+  ipcMain.handle('cloud:upload', async (_e, { url, headers = {}, filePath, maxBytes = 50 * 1024 * 1024 } = {}) => {
+    try {
+      const st = await fs.stat(filePath)
+      if (st.size > maxBytes) return { ok: false, error: 'file too large for cloud sync', size: st.size }
+      const buf = await fs.readFile(filePath)
+      const ext = extname(filePath).toLowerCase()
+      const type = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg' }[ext] || 'application/octet-stream'
+      const res = await net.fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': type }, body: buf })
+      return { ok: res.ok, status: res.status, size: st.size, text: res.ok ? '' : (await res.text()).slice(0, 300) }
+    } catch (err) {
+      return { ok: false, status: 0, error: err?.message || String(err) }
+    }
+  })
+
   ipcMain.handle('net:request', async (_e, { method = 'GET', url, headers = {}, body = null, timeoutMs = 15000 } = {}) => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -512,7 +555,8 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('shell:open', (_e, url) => {
-    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    // web links, plus Spotify track/album links (open the user's own Spotify app)
+    if (typeof url === 'string' && (/^https?:\/\//i.test(url) || /^spotify:(track|album|artist|playlist):[A-Za-z0-9]{10,40}$/.test(url))) {
       shell.openExternal(url)
       return true
     }
@@ -550,7 +594,7 @@ app.whenReady().then(async () => {
     const verifier = crypto.randomBytes(48).toString('base64url')
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
     const state = crypto.randomBytes(16).toString('hex')
-    const scope = 'user-top-read user-library-read user-read-recently-played'
+    const scope = 'user-top-read user-library-read user-read-recently-played user-read-playback-state user-modify-playback-state user-follow-read playlist-read-private user-read-private user-read-email streaming'
 
     let server = null
     try {

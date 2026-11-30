@@ -315,6 +315,30 @@ techno / dubstep sets; train the Groq models not to hallucinate or slop; better 
   profile (packaged app `%APPDATA%\Kineta` has it, the dev profile does not) - paste it in the AI panel of each.
 
 ### Handoff log (newest first; append here when you stop)
+**2026-11-30 · Claude (accounts, Spotify, setup)** — owner: "just email and password, no keys; sync songs on every
+device; one-click Spotify; take time to load and build shows with a non-slop progress screen; play my Spotify music".
+- Audience-silhouette layer REMOVED (owner: "AI slop"); listed as slop in `ai/vocab.js` ART_BIBLE.
+- Built-in cloud (`src/renderer/src/config.js`: Supabase URL + publishable key + Kineta Spotify Client ID, all public
+  identifiers). Users only enter email + password (`ui/account.js` onboarding). Email links come back as
+  `kineta://auth-callback` (Supabase Site URL set to it; `main/index.js` registers the protocol + single instance;
+  `cloud.handleAuthLink`). "Confirm email" stays ON (turning it off was blocked as a security downgrade).
+- AI without user keys: Edge Function `kineta-ai` (supabase/functions/kineta-ai, deployed) holds GROQ_API_KEY as a
+  secret, verifies the user's token with Supabase Auth; `ai/groq.js` cloud mode uses the session token.
+- Songs on every device: own files upload once to private bucket `kineta-media` (supabase/storage.sql, applied;
+  per-user folder RLS) via `cloud:upload` IPC; other devices get them as `source:'cloud'` tracks (signed URL ->
+  cache). Pull every 4 min.
+- Spotify: one click (built-in Client ID, app "Kineta" in Development mode - only allow-listed accounts can connect;
+  add users under the app's User Management or request extended quota). Imports all Liked Songs (paged), top
+  tracks, top artists; "Picked for you" = AI suggestions resolved with Spotify search (artist top-tracks and
+  recommendations are 403 for new apps). Spotify-only songs play in the user's Spotify app via Web API remote start
+  (Premium; opens the app and waits for its device), Kineta follows in Live mode with show + synced lyrics.
+  Verified live: 178 liked / 90 top imported; remote start played a top track; Live mode showed it with 28 lyric lines.
+- First-run setup (`ui/setup.js`): 4 honest stages (read Spotify -> match full-quality legal versions -> AI + taste
+  discoveries -> build 14 shows + 6 AI briefs), counted percentage, hairline bar, cover mosaic as shows finish,
+  "Continue in the background". Verified live.
+- Next: true in-app Spotify audio needs the Spotify Web Playback SDK, which needs Widevine DRM in Electron
+  (castLabs ECS build + VMP signing via castLabs EVS account) and Premium - owner decision pending.
+
 **2026-11-30 · Claude (GitHub + Mac CI live)** — repo **Varunshetty-anon/kineta** (private) created and pushed.
 First CI run: both apps packaged; smoke failed only on Audius HTTP 429 from shared runner IPs -> library now retries
 rate-limited downloads (1 min doubling, 5 tries) instead of marking songs failed. Second run: **macOS + Windows green**

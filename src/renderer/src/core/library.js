@@ -198,6 +198,15 @@ export class Library {
   // ------------------------------------------------------------------ audio
   async loadBytes(t) {
     if (t.source === 'local') return await K.readFile(t.path)
+    if (t.source === 'cloud' && !t.mediaPath) {
+      // a song from your own files on another device: fetch it once from your private cloud storage
+      const url = await this.cloud?.mediaUrl(t.cloudMedia)
+      if (!url) throw new Error('timeout: cloud not ready')
+      const r = await K.cacheFetch(url, `cloud-${t.id}`, 'media')
+      if (!r.ok) throw new Error(r.error || 'download failed')
+      await this.patch(t.id, { mediaPath: r.path })
+      return await K.readFile(r.path)
+    }
     let path = t.mediaPath
     if (!path) {
       let r = t.originalUrl ? await K.cacheFetch(t.originalUrl, `orig-${t.id}`, 'media') : { ok: false }

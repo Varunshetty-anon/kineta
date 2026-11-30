@@ -19,6 +19,8 @@ import { LiveDirector } from '../show/live.js'
 import { familyFromTags, FAMILIES } from '../analysis/style.js'
 import { Show } from '../show/show.js'
 import { DJStudio } from '../dj/studio.js'
+import { showOnboarding, openAccount, spotifyShelves, playSpotifyTrack } from './account.js'
+import { getSpotifyLibrary } from '../sources/spotify.js'
 
 const $ = (s, r = document) => r.querySelector(s)
 const K = window.kineta
@@ -72,6 +74,11 @@ export class App {
     this.studio = new DJStudio({ lib: this.lib, taste: this.taste, app: this })
     await this.studio.load()
     bus.on('studio:ready', () => this.view.name === 'home' && this.renderHome())
+    this.spLib = await getSpotifyLibrary().catch(() => null)
+    bus.on('spotify:library', async () => {
+      this.spLib = await getSpotifyLibrary().catch(() => null)
+      if (this.view.name === 'home') this.renderHome()
+    })
     const savedAm = await db.get('kv', 'automix').catch(() => null)
     this.setAutomix(!!savedAm?.on, false)
     this.automix.start()
@@ -149,10 +156,10 @@ export class App {
       ['Find new music', () => this.lib.refreshDiscovery(true)]
     ])
     $('#btn-dj').onclick = () => this.startDJ('auto')
-    $('#btn-ai').onclick = () => this.openAI()
+    $('#btn-ai').onclick = () => openAccount(this)
     bus.on('ai:status', (s) => this.onAiStatus(s))
     bus.on('ai:brief', ({ trackId, brief }) => this.onAiBrief(trackId, brief))
-    $('#btn-cloud').onclick = () => this.openCloud()
+    $('#btn-cloud').onclick = () => openAccount(this)
     bus.on('cloud:status', (s) => this.onCloudStatus(s))
     $('#btn-live').onclick = () => this.startLive()
     $('#pl-play').onclick = () => this.togglePlay()
@@ -317,6 +324,7 @@ export class App {
         </div>
       </section>
       ${forYou.length >= 4 ? this.shelf('Made for you', forYou) : ''}
+      ${spotifyShelves(this)}
       ${recent.length ? this.shelf('Recently played', recent) : ''}
       ${local.length ? this.shelf('On this PC', local, 'local') : ''}
       ${fresh.length ? this.shelf('Fresh today', fresh.slice(0, 18), 'discover') : ''}
@@ -454,6 +462,13 @@ export class App {
         e.stopPropagation()
         const t = this.lib.get(b.dataset.play) || list.find((x) => x.id === b.dataset.play)
         if (t) this.playTrack(t, list)
+      })
+    )
+    // Spotify-only songs: play in the user's Spotify app, Kineta follows with the live show
+    view.querySelectorAll('[data-sp-play], .sp-card').forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation()
+        playSpotifyTrack(this, b.dataset.spPlay || b.dataset.sp)
       })
     )
     view.querySelectorAll('[data-like]').forEach((b) =>
@@ -921,6 +936,10 @@ export class App {
     }
   }
 
+  showOnboarding(step) {
+    showOnboarding(this, step)
+  }
+
   openAI() {
     document.querySelector('.ai-panel')?.remove()
     document.querySelector('.cloud-panel')?.remove()
@@ -1185,7 +1204,7 @@ export class App {
 
   // ---------------------------------------------------------------- cloud sync
   onCloudStatus({ status, error, user, diag }) {
-    const label = { off: 'Cloud sync', connecting: 'Connecting', ready: 'Synced', error: 'Sync paused' }[status]
+    const label = { off: 'Account', 'signed-out': 'Sign in', connecting: 'Connecting', ready: this.cloud?.session?.user?.email?.split('@')[0] || 'Synced', error: 'Sync paused' }[status] || 'Account'
     $('#cloud-label').textContent = label
     $('#cloud-dot').className = status
     const st = document.querySelector('.cloud-panel .cp-status')

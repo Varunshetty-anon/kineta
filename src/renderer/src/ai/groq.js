@@ -1,5 +1,7 @@
-// GroqCloud client (OpenAI-compatible). The API key lives only in IndexedDB kv 'ai' (typed by the user in the
-// AI panel) — never in source, README or git. Requests go through the main process (window.kineta.request).
+// GroqCloud client (OpenAI-compatible). Default = CLOUD mode: signed-in users reach Groq through the Supabase
+// Edge Function `kineta-ai`, which holds the Groq key as a server secret (supabase/functions/kineta-ai). Nobody
+// types an AI key. A personal key (kv 'ai', developer override) still works if one is stored.
+// Requests go through the main process (window.kineta.request).
 //
 // Two roles:
 //   fast  — cheap, high-volume jobs (track vibe tags)            -> llama-3.1-8b-instant / gpt-oss-20b
@@ -8,6 +10,7 @@
 import { db } from '../core/db.js'
 import { bus } from '../core/bus.js'
 import { todayKey } from '../core/util.js'
+import { CONFIG } from '../config.js'
 
 const K = window.kineta
 const BASE = 'https://api.groq.com/openai/v1'
@@ -36,11 +39,45 @@ export class Groq {
     const u = await db.get('kv', 'ai-usage').catch(() => null)
     if (u?.day === todayKey()) this.usage = u
     if (this.cfg?.base) this.base = this.cfg.base // only for tools/mock-groq.mjs during development
-    this.setStatus(this.cfg?.key && this.cfg?.models?.smart ? 'ready' : 'off')
+    if (this.cfg?.mode === 'cloud') this.base = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.aiFunction}`
+    this.setStatus((this.cfg?.key || this.cfg?.mode === 'cloud') && this.cfg?.models?.smart ? 'ready' : 'off')
   }
 
   get ready() {
-    return this.status === 'ready' && !!this.cfg?.key && this.cfg.enabled !== false
+    if (this.status !== 'ready' || this.cfg?.enabled === false) return false
+    return this.cfg?.mode === 'cloud' ? !!this.cloud?.session?.access_token : !!this.cfg?.key
+  }
+
+  // auth headers for whichever path is active (user's cloud session, or a personal key)
+  authHeaders() {
+    if (this.cfg?.mode === 'cloud') return { apikey: CONFIG.supabaseKey, Authorization: `Bearer ${this.cloud?.session?.access_token || ''}` }
+    return { Authorization: `Bearer ${this.cfg?.key || ''}` }
+  }
+
+  // signed-in users get the AI engine automatically through the kineta-ai function (no key on the device)
+  async useCloud(cloud) {
+    this.cloud = cloud
+    if (this.cfg?.key && this.cfg?.mode !== 'cloud') return this.ready // a personal key wins (developer use)
+    if (!cloud?.ready) return false
+    this.setStatus('connecting')
+    const base = `${CONFIG.supabaseUrl}/functions/v1/${CONFIG.aiFunction}`
+    const res = await K?.request?.({ url: `${base}/models`, headers: { apikey: CONFIG.supabaseKey, Authorization: `Bearer ${cloud.session.access_token}` }, timeoutMs: 15000 })
+    if (!res?.ok) {
+      this.setStatus('error', res?.status === 503 ? 'AI engine is not configured on the server yet' : `AI engine unreachable (${res?.status || 'offline'})`)
+      return false
+    }
+    const ids = new Set((res.data?.data || []).filter((m) => m.active !== false).map((m) => m.id))
+    const pick = (role) => PREFS[role].find((id) => ids.has(id)) || null
+    const models = { fast: pick('fast') || pick('smart'), smart: pick('smart') || pick('fast') }
+    if (!models.smart) {
+      this.setStatus('error', 'No supported chat model available')
+      return false
+    }
+    this.cfg = { mode: 'cloud', models, enabled: true }
+    this.base = base
+    await db.put('kv', 'ai', this.cfg)
+    this.setStatus('ready')
+    return true
   }
 
   setStatus(s, error = '') {
@@ -118,7 +155,7 @@ export class Groq {
         const res = await K.request({
           method: 'POST',
           url: `${this.base}/chat/completions`,
-          headers: { Authorization: `Bearer ${this.cfg.key}`, 'Content-Type': 'application/json' },
+          headers: { ...this.authHeaders(), 'Content-Type': 'application/json' },
           body,
           timeoutMs: 60000
         })
@@ -142,8 +179,12 @@ export class Groq {
           delete body.response_format // model without JSON mode: rely on the prompt + parser
           continue
         }
+        if (res?.status === 401 && this.cfg?.mode === 'cloud' && attempt === 0 && this.cloud?.session?.refresh_token) {
+          await this.cloud.refresh().catch(() => {}) // session expired: refresh and retry once
+          continue
+        }
         if (res?.status === 401) {
-          this.setStatus('error', 'Key rejected by GroqCloud')
+          this.setStatus('error', this.cfg?.mode === 'cloud' ? 'Sign in again to use the AI engine' : 'Key rejected by GroqCloud')
           throw new Error('unauthorized')
         }
         if (res?.status === 429 || res?.status >= 500 || res?.status === 0) {

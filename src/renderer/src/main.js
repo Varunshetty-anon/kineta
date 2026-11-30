@@ -32,6 +32,7 @@ const cloud = new Cloud({
 })
 feeder.cloud = cloud
 app.cloud = cloud
+lib.cloud = cloud
 app.feeder = feeder
 
 window.__kineta = { engine, lib, app, taste, feeder, cloud, genome, groq, memory, tagger }
@@ -56,7 +57,22 @@ async function boot() {
     tagger.schedule(lib)
     evolveDaily(genome)
   }
+  // one account = cloud sync + AI engine; signed out -> the onboarding window (email + password, then Spotify)
+  bus.on('cloud:status', ({ status }) => {
+    if (status === 'ready') groq.useCloud(cloud).catch(() => {})
+    if (status === 'signed-out') app.showOnboarding?.()
+  })
   cloud.init().catch((e) => console.warn('[boot] cloud', e))
+  // confirmation / magic links open the app: sign in from the link, then continue onboarding with Spotify
+  window.kineta?.onDeepLink?.(async (url) => {
+    if (!/^kineta:\/\/auth/.test(url)) return
+    const res = await cloud.handleAuthLink(url)
+    document.querySelector('.onboard')?.remove()
+    if (res.ok) {
+      app.toast('Signed in')
+      app.showOnboarding?.('spotify')
+    } else app.toast(res.error || 'That sign-in link did not work')
+  })
   startSpotifyWatcher({ lib, taste, getMode: () => app.mode })
   getSpotifyPkceStatus()
     .then((st) => {

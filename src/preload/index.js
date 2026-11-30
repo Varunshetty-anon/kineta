@@ -6,6 +6,7 @@ const api = {
 
   toggleFullscreen: (force) => ipcRenderer.invoke('window:toggle-fullscreen', force),
   onFullscreen: (cb) => ipcRenderer.on('window:fullscreen', (_e, v) => cb(v)),
+  onDeepLink: (cb) => ipcRenderer.on('deeplink', (_e, url) => cb(url)),
 
   defaultFolders: () => ipcRenderer.invoke('library:default-folders'),
   pick: (kind) => ipcRenderer.invoke('library:pick', kind),
@@ -14,6 +15,7 @@ const api = {
 
   json: (url, opts) => ipcRenderer.invoke('net:json', url, opts),
   request: (req) => ipcRenderer.invoke('net:request', req),
+  cloudUpload: (req) => ipcRenderer.invoke('cloud:upload', req),
   cacheFetch: (url, key, kind) => ipcRenderer.invoke('cache:fetch', url, key, kind),
   cacheStats: () => ipcRenderer.invoke('cache:stats'),
 

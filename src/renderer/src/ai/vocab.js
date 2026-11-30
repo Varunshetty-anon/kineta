@@ -40,8 +40,7 @@ export const ELEMENT_NOTES = {
   monolithAmt: 'a dark monolith slab with rim light',
   washAmt: 'coloured light wash sweeping the frame',
   horizonAmt: 'glowing horizon line',
-  coverAmt: 'the cover itself flowing as a blurred background (0 = black stage, 0.6 = strong)',
-  crowdAmt: 'concert audience silhouettes in the foreground, backlit; arms rise with energy, phone lights in ballads (not a layer: does not count toward the 3)'
+  coverAmt: 'the cover itself flowing as a blurred background (0 = black stage, 0.6 = strong)'
 }
 
 export const BEAM_RIGS = ['0 fan', '1 towers', '2 truss', '3 crossfire', '4 scanner', '5 god rays', '6 spot cones', '7 blinders', '8 laser sheet']
@@ -54,7 +53,7 @@ export function vocabularyText() {
   const worlds = Object.entries(WORLDS)
     .map(([k, W]) => `- ${k}: ${WORLD_NOTES[k] || W.label}\n    line styles: ${W.lineStyles.join(', ')} | impact styles: ${W.impactStyles.join(', ')} | layouts: ${[...new Set(W.layouts)].join(', ')}`)
     .join('\n')
-  const els = [...ELEMENT_KEYS, 'coverAmt', 'crowdAmt'].map((k) => `${k} (${ELEMENT_NOTES[k] || ''})`).join('; ')
+  const els = [...ELEMENT_KEYS, 'coverAmt'].map((k) => `${k} (${ELEMENT_NOTES[k] || ''})`).join('; ')
   const evolved = Object.keys(genome.state?.aiStyles || {})
   const evolvedLine = evolved.length ? `\nEVOLVED LYRIC LINE STYLES (use with mode != impact): ${evolved.join(', ')}` : ''
   return `WORLDS (pick exactly one):
@@ -93,5 +92,6 @@ GENRE / ARTIST STAGING (use as references when they fit the song; do not name an
 AI SLOP TO AVOID (the owner rejects these): neon outlines and glowing text (unless the song is literally about neon/cyber),
 bloom haze on everything, rainbow gradients, random glitch on calm songs, particles for no reason, lens flares everywhere,
 the same look in every section, crossfade-only transitions, stacking 4+ effects, lasers or strobes on ballads,
-bouncing/wobbling text, generic "futuristic HUD" text. Premium = restraint, contrast, darkness, one idea per section,
+bouncing/wobbling text, generic "futuristic HUD" text, literal props and clip-art (audience silhouettes, cartoon
+crowds, phone-light clichés, stock concert stand-ins): the music is the subject, not a picture of an audience. Premium = restraint, contrast, darkness, one idea per section,
 transitions that land on downbeats (cut, dip to black, white wash into a drop).`

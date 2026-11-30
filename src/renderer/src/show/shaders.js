@@ -43,7 +43,6 @@ uniform float u_tilesAmt, u_tilesN;
 uniform float u_risoAmt, u_chromeAmt;
 uniform float u_auroraAmt, u_ribbonAmt, u_causticAmt, u_eclipseAmt, u_inkAmt, u_streakAmt, u_bokehAmt, u_monolithAmt;
 uniform float u_prismAmt, u_liquidAmt, u_emberAmt, u_floorAmt, u_stringAmt, u_haloAmt;
-uniform float u_crowdAmt, u_crowdArms, u_crowdPhones, u_crowdJump;
 uniform float u_riser, u_dropImpact;
 uniform float u_ringT, u_ringAmt, u_shutter;
 
@@ -511,74 +510,6 @@ vec3 beamSet(vec2 p, float asp, float P[8]){
 }
 
 
-// ---------------------------------------------------------------- concert crowd (foreground silhouettes)
-// Two rows of heads + shoulders backlit by the stage; arms go up with the energy / on drops, phone lights in
-// ballads. Real concert language: it puts the viewer IN the audience instead of in front of a screensaver.
-float capsuleD(vec2 p, vec2 a, vec2 b, float r){
-  vec2 pa = p - a, ba = b - a;
-  float h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0);
-  return length(pa - ba*h) - r;
-}
-// returns (silhouette coverage, phone light)
-vec2 crowdRow(vec2 q, float row){
-  float cw = row < 0.5 ? 0.052 : 0.078;
-  float base = row < 0.5 ? 0.115 : 0.05;
-  float x = q.x/cw;
-  float m = 0.0;
-  float ph = 0.0;
-  for (int k = -1; k <= 1; k++){
-    float ci = floor(x) + float(k);
-    float h1 = hash(vec2(ci, row*17.0 + 1.0));
-    float h2 = hash(vec2(ci, row*17.0 + 5.0));
-    float h3 = hash(vec2(ci, row*17.0 + 9.0));
-    float cx = (ci + 0.5 + (h1 - 0.5)*0.45)*cw;
-    float bounce = (h2 > 0.35 ? 1.0 : 0.0)*(u_beat*0.006 + u_crowdJump*0.012*(0.5 + h1))*(row < 0.5 ? 0.7 : 1.0);
-    float sh = base + (h2 - 0.5)*0.018 + bounce;
-    float hr = cw*(0.27 + 0.07*h3);
-    // head + neck + shoulders
-    float dHead = length((q - vec2(cx, sh + hr*1.75))*vec2(1.0, 0.92)) - hr;
-    float dBody = length((q - vec2(cx, sh))*vec2(1.0/(cw*0.62), 1.0/(cw*0.42))) - 1.0;
-    float body = max(smoothstep(0.004, -0.004, dHead), max(smoothstep(0.08, -0.08, dBody), step(q.y, sh)));
-    m = max(m, body);
-    // raised arm (more of them as the music lifts)
-    float armP = u_crowdArms*(0.12 + 0.55*u_energy) + u_crowdJump*0.4;
-    if (h3 < armP){
-      float side = h1 > 0.5 ? 1.0 : -1.0;
-      vec2 sA = vec2(cx + side*cw*0.38, sh + cw*0.12);
-      float sway = sin(u_time*(1.2 + h2) + ci)*cw*0.18 + (h2 > 0.6 ? u_beat*cw*0.08 : 0.0);
-      vec2 hand = vec2(cx + side*cw*(0.6 + h1*0.45) + sway, sh + cw*(1.55 + h2*0.6) + bounce*1.5);
-      // forearm + fist: tapered so it reads as an arm, not a pole
-      vec2 elbow = mix(sA, hand, 0.45) + vec2(side*cw*0.22, -cw*0.05);
-      float dArm = min(capsuleD(q, sA, elbow, cw*0.15), capsuleD(q, elbow, hand, cw*0.12));
-      dArm = min(dArm, length((q - hand)*vec2(1.0, 0.85)) - cw*0.15);
-      m = max(m, smoothstep(0.004, -0.004, dArm));
-      if (u_crowdPhones > 0.01 && h2 < 0.7){
-        float pd = length((q - hand - vec2(0.0, cw*0.12))*vec2(1.0, 0.7));
-        ph = max(ph, exp(-pd*pd*90000.0)*(0.8 + 0.2*sin(u_time*3.0 + ci)) + exp(-pd*55.0)*0.12);
-      }
-    }
-  }
-  return vec2(m, ph);
-}
-vec3 crowd(vec3 col, vec2 uv, float asp){
-  if (uv.y > 0.45) return col;
-  vec2 q = vec2(uv.x*asp, uv.y);
-  vec3 back = (u_c0*0.6 + u_c3*0.4);
-  float light = 0.35 + 0.65*clamp(u_energy + u_beat*0.3, 0.0, 1.0);
-  // back row: smaller, softer (haze between rows)
-  vec2 b = crowdRow(q + vec2(0.37, 0.0), 0.0);
-  vec2 f = crowdRow(q, 1.0);
-  vec3 backSil = mix(col, col*0.22 + back*0.025, b.x*0.8);
-  // rim light: silhouette edge facing the stage catches the beams
-  float rimB = clamp(b.x - crowdRow(q + vec2(0.37, -0.004), 0.0).x, 0.0, 1.0);
-  backSil += back*rimB*0.35*light;
-  vec3 o = mix(backSil, vec3(0.006, 0.006, 0.008), f.x);
-  float rimF = clamp(f.x - crowdRow(q + vec2(0.0, -0.005), 1.0).x, 0.0, 1.0);
-  o += back*rimF*0.5*light;
-  vec3 phoneC = vec3(1.0, 0.97, 0.9);
-  o += phoneC*(b.y*0.55 + f.y)*u_crowdPhones;
-  return mix(col, o, u_crowdAmt);
-}
 
 vec3 duotone(vec2 uv, float asp){
   vec2 cuv = fillUV(uv, asp, 1.0/(1.08*(1.0 - 0.05*u_beat)));
@@ -645,7 +576,6 @@ void main(){
   col += (u_c0*0.5 + u_c1*0.5)*hz2*u_haze*0.05*(0.4 + u_energy);
   if (u_streakAmt > 0.002) col += streaks(uv, asp)*u_streakAmt;
   if (u_floorAmt > 0.002) col = stageFloor(col, uv, asp);
-  if (u_crowdAmt > 0.002) col = crowd(col, uv, asp);
 
   if (u_leak > 0.001) {
     vec2 ld = vec2(cos(u_leakAngle), sin(u_leakAngle));

@@ -168,7 +168,7 @@ export class MotionLayer {
       const bandH = 46 * u
       this.tickerX -= s.dt * 220 * u
       g.save()
-      g.translate(W / 2, s.lyricOn || (s.crowd || 0) > 0.3 ? H * 0.12 : H * 0.84) // never across the audience
+      g.translate(W / 2, s.lyricOn ? H * 0.12 : H * 0.84)
       g.rotate(-0.06)
       g.fillStyle = rgb(c0, 0.85 * a)
       g.fillRect(-W, -bandH / 2, W * 2, bandH)

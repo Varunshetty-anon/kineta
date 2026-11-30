@@ -14,7 +14,7 @@ export const BASE_LOOK = {
   ledAmt: 0, ledCell: 46, tilesAmt: 0, tilesN: 3, risoAmt: 0, chromeAmt: 0,
   auroraAmt: 0, ribbonAmt: 0, causticAmt: 0, eclipseAmt: 0, inkAmt: 0, streakAmt: 0, bokehAmt: 0, monolithAmt: 0,
   prismAmt: 0, liquidAmt: 0, emberAmt: 0, floorAmt: 0,
-  crowdAmt: 0, crowdPhones: 0, shot: 0, shotX: 0, shotY: 0, stringAmt: 0, haloAmt: 0,
+  shot: 0, shotX: 0, shotY: 0, stringAmt: 0, haloAmt: 0,
   subDrive: 1, midDrive: 1, highDrive: 1, swellMode: 0,
   letterbox: 0, halftone: 0, scan: 0,
   beams: { amt: 0, count: 6, spread: 1.2, sweep: 0.4, speed: 0.6, width: 0.02, rig: 0, chase: 0 },

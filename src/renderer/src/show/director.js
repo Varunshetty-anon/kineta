@@ -9,8 +9,6 @@ const NUM_KEYS = Object.keys(BASE_LOOK).filter((k) => typeof BASE_LOOK[k] === 'n
 // the "major" visual layers; stacking more than a few of them is what made shows look like soup
 export const ELEMENT_KEYS = ['heroAmt', 'ledAmt', 'tilesAmt', 'risoAmt', 'chromeAmt', 'prismAmt', 'liquidAmt', 'emberAmt', 'floorAmt', 'stringAmt', 'haloAmt', 'auroraAmt', 'ribbonAmt', 'causticAmt', 'eclipseAmt', 'inkAmt', 'streakAmt', 'bokehAmt', 'monolithAmt', 'washAmt', 'horizonAmt']
 const CALM = new Set(['intro', 'verse', 'break', 'outro'])
-// how often a world puts the audience in frame (concert worlds a lot, print / dream worlds rarely)
-const CROWD_W = { euphoria: 0.7, festival: 0.8, noir: 0.5, shonen: 0.45, afterlife: 0.45, velvet: 0.35, gawx: 0.3, tokyo: 0.25, riso: 0.12, aurora: 0.15 }
 const SHOTS = [0, 0.07, 0.14] // wide, medium, close
 // each world's calm "visual idea" when a section would otherwise only show the blurred cover
 const SIGNATURE_EL = { velvet: ['heroAmt', 0.85], aurora: ['auroraAmt', 0.75], afterlife: ['monolithAmt', 0.7], noir: ['liquidAmt', 0.45], euphoria: ['horizonAmt', 0.6], festival: ['emberAmt', 0.6], tokyo: ['ledAmt', 0.45], shonen: ['streakAmt', 0.5], gawx: ['tilesAmt', 0.5], riso: ['risoAmt', 0.65] }
@@ -206,14 +204,6 @@ export class Director {
         look.shot = shot
         look.shotX = (r() - 0.5) * shot * 0.35
         look.shotY = (r() - 0.5) * shot * 0.25
-        // audience in frame: concert worlds and every DJ set / concert stage
-        const soft = (A.features?.arousal ?? 0.5) < 0.45 || wk === 'velvet' || wk === 'aurora'
-        const cw = (CROWD_W[wk] || 0) * (this.stage ? 1.4 : 1)
-        if (look.crowdAmt == null || look.crowdAmt === 0) {
-          look.crowdAmt = r() < cw ? (isDropish ? 0.95 : type === 'intro' || type === 'outro' ? 0.55 : 0.8) : 0
-        }
-        look.crowdPhones = soft && !isDropish ? 1 : soft ? 0.5 : 0
-        look.crowdArms = isDropish ? 1 : type === 'build' ? 0.6 : 0.3
         this.cues.push({ start: c0, end: c1, type, look, fade, cut, trans, isPeak: s.isPeak, level: s.level, section: si, recipe: `${key}:${pick.id}`, genes: pick.genes })
         cueIdx++
 
@@ -298,7 +288,6 @@ export class Director {
     if (sec.elements) {
       for (const k of ELEMENT_KEYS) look[k] = sec.elements[k] != null ? clamp(sec.elements[k] * jit(), 0, 1.2) : 0
       if (sec.elements.coverAmt != null) look.coverAmt = sec.elements.coverAmt
-      if (sec.elements.crowdAmt != null) look.crowdAmt = sec.elements.crowdAmt
     }
     if (sec.beams === null) look.beams = { ...look.beams, amt: 0 }
     else if (sec.beams) look.beams = { ...look.beams, ...sec.beams, amt: clamp((sec.beams.amt ?? look.beams.amt) * jit(), 0, 1.1) }

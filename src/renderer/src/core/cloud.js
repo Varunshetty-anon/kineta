@@ -2,12 +2,20 @@
 // - The app works fully offline; the cloud is a mirror + community layer.
 // - Pull on connect, merge (newest wins per key), push changes debounced.
 // - Shares discovered online tracks to a community catalog and reads the community "hot" list.
-// Schema: /supabase/schema.sql. Config + session live in IndexedDB kv 'cloud' (this device only).
+// Schema: /supabase/schema.sql + /supabase/storage.sql. The project is BUILT IN (config.js): users only sign in
+// with email + password; the session lives in IndexedDB kv 'cloud' (this device only).
+// Songs follow the account: online tracks sync as metadata, songs from your own files are uploaded once to the
+// private per-user bucket and stream/download on your other devices (Windows <-> Mac).
 import { db } from './db.js'
 import { bus } from './bus.js'
+import { CONFIG } from '../config.js'
 
 const K = window.kineta
 const PUSH_DEBOUNCE_MS = 20000
+export const AUTH_REDIRECT = 'kineta://auth-callback' // email links open the app (see main/index.js)
+const PULL_EVERY_MS = 4 * 60 * 1000 // pick up songs added on your other devices
+const MEDIA_MAX_BYTES = 50 * 1024 * 1024
+const MEDIA_QUOTA_BYTES = 900 * 1024 * 1024 // stay inside the free 1 GB storage tier
 
 const trackDoc = (t) => ({
   id: t.id,
@@ -27,7 +35,9 @@ const trackDoc = (t) => ({
   lastPlayed: t.lastPlayed || 0,
   bpm: t.bpm || 0,
   key: t.key || '',
-  family: t.style?.family || ''
+  family: t.style?.family || '',
+  cloudMedia: t.cloudMedia || '',
+  mediaSize: t.mediaSize || 0
 })
 
 export function normalizeSupabaseUrl(raw) {
@@ -67,14 +77,15 @@ export class Cloud {
 
   async init() {
     const saved = await db.get('kv', 'cloud').catch(() => null)
-    if (saved?.cfg?.url) {
-      this.cfg = saved.cfg
-      this.session = saved.session || null
-      this.lastPushed = saved.lastPushed || {}
-      this.connect().catch(() => {})
-    }
+    // always the built-in project; a session from another (old, hand-configured) project is dropped
+    const same = !saved?.cfg?.url || normalizeSupabaseUrl(saved.cfg.url) === CONFIG.supabaseUrl
+    this.cfg = { url: CONFIG.supabaseUrl, anonKey: CONFIG.supabaseKey, email: (same && saved?.cfg?.email) || '' }
+    this.session = same ? saved?.session || null : null
+    this.lastPushed = (same && saved?.lastPushed) || {}
+    if (this.session) this.connect().catch(() => {})
+    else this.setStatus('signed-out')
     bus.on('track:update', (t) => {
-      if (t.source === 'audius' || t.liked || t.plays) this.markDirty(`track:${t.id}`)
+      if (t.source === 'audius' || t.source === 'local' || t.source === 'cloud' || t.liked || t.plays) this.markDirty(`track:${t.id}`)
     })
     bus.on('taste:changed', () => this.markDirty('profile'))
     bus.on('taste:listen', (e) => {
@@ -137,10 +148,18 @@ export class Cloud {
     const base = { apikey: this.cfg.anonKey, 'Content-Type': 'application/json' }
     if (email && password) {
       let res = await K.request({ method: 'POST', url: `${this.cfg.url}/auth/v1/token?grant_type=password`, headers: base, body: { email, password } })
-      if (!res.ok) res = await K.request({ method: 'POST', url: `${this.cfg.url}/auth/v1/signup`, headers: base, body: { email, password } })
+      if (!res.ok) res = await K.request({ method: 'POST', url: `${this.cfg.url}/auth/v1/signup?redirect_to=${encodeURIComponent(AUTH_REDIRECT)}`, headers: base, body: { email, password } })
       if (!res.ok || !res.data?.access_token) {
         const msg = res.data?.msg || res.data?.error_description || res.data?.message || res.text || `HTTP ${res.status}`
-        throw new Error(/confirm/i.test(msg) || (res.ok && !res.data?.access_token) ? 'Check your inbox to confirm the email, then connect again' : msg)
+        throw new Error(
+          /confirm/i.test(msg) || (res.ok && !res.data?.access_token)
+            ? 'Check your inbox: tap the link and Kineta opens signed in'
+            : /already registered|exists/i.test(msg)
+              ? 'Wrong password for this email'
+              : /password/i.test(msg) && /6|short|weak/i.test(msg)
+                ? 'Use a password of at least 6 characters'
+                : msg
+        )
       }
       this.setSession(res.data)
       return
@@ -151,6 +170,42 @@ export class Cloud {
       throw new Error(/anonymous/i.test(msg) ? 'Enter email + password above or send a Magic Link (anonymous sign-ins are disabled)' : msg)
     }
     this.setSession(res.data)
+  }
+
+  // email + password is all a user ever enters. New email -> account is created (Supabase may ask to confirm it).
+  async signInEmail(email, password) {
+    this.cfg = { url: CONFIG.supabaseUrl, anonKey: CONFIG.supabaseKey, email: String(email || '').trim() }
+    this.session = null
+    await this.persist()
+    await this.connect(password)
+    return this.ready ? { ok: true } : { ok: false, error: this.error }
+  }
+
+  // kineta://auth-callback#access_token=..&refresh_token=..&expires_in=..  (or ?error_description=..)
+  async handleAuthLink(url) {
+    const u = new URL(String(url).replace(/^kineta:\/\//, 'https://kineta.app/'))
+    const q = new URLSearchParams(u.hash.replace(/^#/, '') || u.search.replace(/^\?/, ''))
+    if (q.get('error_description')) {
+      this.setStatus('signed-out', q.get('error_description'))
+      return { ok: false, error: q.get('error_description') }
+    }
+    const access = q.get('access_token')
+    const refresh = q.get('refresh_token')
+    if (!access || !refresh) return { ok: false, error: 'link had no session' }
+    this.cfg = { url: CONFIG.supabaseUrl, anonKey: CONFIG.supabaseKey, email: this.cfg?.email || '' }
+    const who = await K.request({ url: `${this.cfg.url}/auth/v1/user`, headers: { apikey: this.cfg.anonKey, Authorization: `Bearer ${access}` } })
+    this.setSession({ access_token: access, refresh_token: refresh, expires_in: Number(q.get('expires_in')) || 3600, user: who.data || {} })
+    if (who.data?.email) this.cfg.email = who.data.email
+    await this.connect()
+    return this.ready ? { ok: true } : { ok: false, error: this.error }
+  }
+
+  async signOut() {
+    clearInterval(this.refreshTimer)
+    clearInterval(this.pullTimer)
+    this.session = null
+    await this.persist()
+    this.setStatus('signed-out')
   }
 
   async sendMagicLink(email) {
@@ -174,6 +229,7 @@ export class Cloud {
 
   async connect(password = '') {
     if (!this.cfg?.url || !this.cfg?.anonKey) return
+    if (!this.session && !password) return this.setStatus('signed-out')
     this.cfg.url = normalizeSupabaseUrl(this.cfg.url)
     this.diag = { auth: 'pending', schema: 'idle', sync: 'idle' }
     this.setStatus('connecting')
@@ -204,19 +260,19 @@ export class Cloud {
       this.markDirty('profile')
       clearInterval(this.refreshTimer)
       this.refreshTimer = setInterval(() => this.refresh().catch(() => {}), 45 * 60 * 1000)
+      clearInterval(this.pullTimer)
+      this.pullTimer = setInterval(() => this.ready && this.pull().catch(() => {}), PULL_EVERY_MS)
+      for (const t of this.lib.all()) if (t.source === 'local' && !t.cloudMedia) this.dirty.add(`track:${t.id}`)
     } catch (err) {
       console.warn('[cloud] connect failed', err)
       this.setStatus('error', err.message || String(err))
     }
   }
 
+  // the project is built in; "disconnect" just signs this device out
   async disconnect() {
-    clearInterval(this.refreshTimer)
-    this.cfg = null
-    this.session = null
     this.diag = { auth: 'idle', schema: 'idle', sync: 'idle' }
-    await db.del('kv', 'cloud').catch(() => {})
-    this.setStatus('off')
+    return this.signOut()
   }
 
   // ---------------------------------------------------------------- pull + merge
@@ -244,14 +300,22 @@ export class Cloud {
           if ((d.plays || 0) > (local.plays || 0)) patch.plays = d.plays
           if ((d.lastPlayed || 0) > (local.lastPlayed || 0)) patch.lastPlayed = d.lastPlayed
           if (Object.keys(patch).length) await this.lib.patch(local.id, patch)
+          if (d.cloudMedia && !local.cloudMedia) await this.lib.patch(local.id, { cloudMedia: d.cloudMedia, mediaSize: d.mediaSize || 0 })
         } else if (d.source === 'audius' && d.streamUrl) {
-          // songs you loved on another device come with you
+          // songs added on another device come with you
           await this.lib.upsert({ ...d, id: row.track_id, coverSrc: '', state: 'new' }, { silent: true })
+          imported++
+        } else if ((d.source === 'local' || d.source === 'cloud') && d.cloudMedia) {
+          // a song from your own files on another device: streams from your private cloud storage
+          await this.lib.upsert({ ...d, id: row.track_id, source: 'cloud', path: '', coverSrc: '', state: 'new' }, { silent: true })
           imported++
         }
       }
     }
-    if (imported) bus.emit('library:changed')
+    if (imported) {
+      bus.emit('library:changed')
+      for (const t of this.lib.all()) if (t.state === 'new' && (t.source === 'cloud' || t.source === 'audius')) this.lib.enqueue(t)
+    }
     bus.emit('cloud:pulled', { imported })
   }
 
@@ -332,7 +396,7 @@ export class Cloud {
             ...(this.getPrefs ? this.getPrefs() : {}),
             spotify: this.taste.exportSpotify?.() || null
           },
-          device: navigator.userAgent.includes('Windows') ? 'windows' : 'desktop',
+          device: window.kineta?.platform === 'darwin' ? 'mac' : window.kineta?.platform === 'win32' ? 'windows' : 'desktop',
           updated_at: new Date().toISOString()
         }]
       })
@@ -341,9 +405,10 @@ export class Cloud {
     const trackRows = []
     for (const k of keys.filter((x) => x.startsWith('track:'))) {
       const t = this.lib.get(k.slice(6))
-      if (!t || (t.source === 'local' && !t.liked && !t.plays)) continue
-      const doc = trackDoc(t)
-      const sig = JSON.stringify([doc.liked, doc.plays, doc.lastPlayed, doc.bpm])
+      if (!t || t.transient) continue
+      if (t.source === 'local' && !t.cloudMedia) await this.uploadMedia(t).catch((e) => console.warn('[cloud] media upload', t.title, e?.message || e))
+      const doc = trackDoc(this.lib.get(t.id) || t)
+      const sig = JSON.stringify([doc.liked, doc.plays, doc.lastPlayed, doc.bpm, doc.cloudMedia])
       if (this.lastPushed[t.id] === sig) continue
       trackRows.push({ user_id: this.session.user.id, track_id: t.id, data: doc, updated_at: new Date().toISOString(), _sig: sig })
     }
@@ -372,6 +437,32 @@ export class Cloud {
       if (!res.ok) this.pendingPlays.unshift(...batch)
     }
     bus.emit('cloud:pushed')
+  }
+
+  // ---------------------------------------------------------------- media (your own files, private bucket)
+  async uploadMedia(t) {
+    if (!t.path || !K?.cloudUpload) return
+    const used = this.lib.all().reduce((a, x) => a + (x.cloudMedia ? x.mediaSize || 0 : 0), 0)
+    if (used > MEDIA_QUOTA_BYTES) return
+    const ext = (t.path.match(/\.([a-z0-9]{2,5})$/i)?.[1] || 'bin').toLowerCase()
+    const object = `${this.session.user.id}/${t.id}.${ext}`
+    if (Date.now() > (this.session.expires_at || 0) - 60000) await this.refresh()
+    const res = await K.cloudUpload({
+      url: `${this.cfg.url}/storage/v1/object/${CONFIG.mediaBucket}/${object}`,
+      headers: { apikey: this.cfg.anonKey, Authorization: `Bearer ${this.session.access_token}`, 'x-upsert': 'true' },
+      filePath: t.path,
+      maxBytes: MEDIA_MAX_BYTES
+    })
+    if (!res?.ok) throw new Error(res?.error || res?.text || `HTTP ${res?.status}`)
+    await this.lib.patch(t.id, { cloudMedia: object, mediaSize: res.size || 0 })
+  }
+
+  // short-lived signed link to stream / cache a song from your private bucket
+  async mediaUrl(object) {
+    if (!this.ready || !object) return null
+    const res = await this.http('POST', `/storage/v1/object/sign/${CONFIG.mediaBucket}/${object}`, { body: { expiresIn: 3600 } })
+    const rel = res.data?.signedURL || res.data?.signedUrl
+    return res.ok && rel ? `${this.cfg.url}/storage/v1${rel.startsWith('/') ? '' : '/'}${rel}` : null
   }
 
   // ---------------------------------------------------------------- community

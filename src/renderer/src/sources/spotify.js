@@ -1,6 +1,9 @@
 // Passive Spotify taste harvester (via Windows SMTC while Spotify plays) + playlist / history import.
 // Legal metadata only: learns artist & genre taste, then discovers playable indie/remix tracks on Audius.
 import { search as audiusSearch } from './audius.js'
+import { CONFIG } from '../config.js'
+import { bus } from '../core/bus.js'
+import { groq } from '../ai/groq.js'
 import { todayKey, normTitle } from '../core/util.js'
 import { db } from '../core/db.js'
 
@@ -244,7 +247,41 @@ async function fetchSpotifyApi(accessToken, url) {
   return { ok: true, status: res.status, data }
 }
 
+const LIB_KV_KEY = 'spotify-library'
+const spTrack = (tr, kind) =>
+  tr?.id
+    ? {
+        sid: tr.id,
+        uri: tr.uri || `spotify:track:${tr.id}`,
+        title: String(tr.name || ''),
+        artist: (tr.artists || []).map((a) => a.name).filter(Boolean).join(', '),
+        album: tr.album?.name || '',
+        cover: tr.album?.images?.[1]?.url || tr.album?.images?.[0]?.url || '',
+        durationMs: tr.duration_ms || 0,
+        kind
+      }
+    : null
+
+// all of the user's Liked Songs (paged, up to 1000)
+async function allLiked(accessToken) {
+  const out = []
+  let url = 'https://api.spotify.com/v1/me/tracks?limit=50'
+  for (let i = 0; i < 20 && url; i++) {
+    const r = await fetchSpotifyApi(accessToken, url)
+    if (!r.ok) break
+    for (const it of r.data?.items || []) out.push(it.track)
+    url = r.data?.next || null
+  }
+  return out
+}
+
+// the user's Spotify world for the UI: liked, top, and "because you like <artist>" (artists' own top tracks)
+export async function getSpotifyLibrary() {
+  return (await db.get('kv', LIB_KV_KEY).catch(() => null)) || { liked: [], top: [], related: [], artists: [], at: 0 }
+}
+
 async function syncSpotifyWithToken(accessToken, { lib, taste }) {
+  const likedAll = await allLiked(accessToken)
   const [topShort, topMed, topLong, saved, recent, artShort, artMed] = await Promise.all([
     fetchSpotifyApi(accessToken, 'https://api.spotify.com/v1/me/top/tracks?time_range=short_term&limit=50'),
     fetchSpotifyApi(accessToken, 'https://api.spotify.com/v1/me/top/tracks?time_range=medium_term&limit=50'),
@@ -293,6 +330,23 @@ async function syncSpotifyWithToken(accessToken, { lib, taste }) {
   for (const item of saved.data?.items || []) addTrack(item?.track, 1.5)
   for (const item of recent.data?.items || []) addTrack(item?.track, 1.3)
 
+  for (const tr of likedAll) addTrack(tr, 1.4)
+
+  // save the user's Spotify world (liked / top / related) for the "From your Spotify" shelves
+  const seen = new Set()
+  const uniq = (arr) => arr.filter((x) => x && !seen.has(x.sid) && seen.add(x.sid))
+  const top = uniq([...(topShort.data?.items || []), ...(topMed.data?.items || [])].map((t) => spTrack(t, 'top')))
+  const liked = uniq(likedAll.map((t) => spTrack(t, 'liked')))
+  const artists = [...(artShort.data?.items || []), ...(artMed.data?.items || [])]
+    .filter((a, i, all) => a?.id && all.findIndex((b) => b?.id === a.id) === i)
+    .slice(0, 12)
+    .map((a) => ({ id: a.id, name: a.name, genres: (a.genres || []).slice(0, 3), image: a.images?.[1]?.url || a.images?.[0]?.url || '' }))
+  // "Picked for you": Spotify blocks artist top-tracks / recommendations for new apps, so the AI engine suggests
+  // songs from the listener's taste and each one is resolved with Spotify search (real tracks only, no inventions)
+  const related = await aiPicks(accessToken, [...top, ...liked].slice(0, 30), artists, seen).catch(() => [])
+  await db.put('kv', LIB_KV_KEY, { liked, top, related, artists, at: Date.now() })
+  bus.emit('spotify:library', { liked: liked.length, top: top.length, related: related.length })
+
   const items = [...byKey.values()].sort((a, b) => b.weight - a.weight).slice(0, 300)
   if (!items.length) return { ok: true, count: 0, matched: 0 }
 
@@ -303,12 +357,44 @@ async function syncSpotifyWithToken(accessToken, { lib, taste }) {
   }
   if (matched < 4) matched += await discoverSceneMatches(taste, lib, 8)
   if (matched) lib.all().filter((t) => t.source === 'audius' && t.state !== 'ready').slice(0, 6).forEach((t) => lib.enqueue(t))
-  return { ok: true, count, matched }
+  return { ok: true, count, matched, liked: liked.length, top: top.length, related: related.length, artists: artists.length }
 }
 
+export const spotifyReady = () => !!CONFIG.spotifyClientId
+
+async function aiPicks(accessToken, seeds, artists, seen) {
+  if (!groq.ready || !seeds.length) return []
+  const sys = `You are a music curator. From a listener's top Spotify songs, suggest 24 OTHER real, existing songs they would love:
+same languages and scenes, similar artists, a few deeper cuts, no songs from the input list. Never invent songs.
+Reply ONLY with JSON: { "picks": [ { "title": "...", "artist": "...", "because": "one of the input artists" } ] }`
+  const raw = await groq.chatJSON('fast', sys, JSON.stringify({ top: seeds.map((t) => `${t.title} - ${t.artist}`), artists: artists.map((a) => a.name) }), { maxTokens: 900, temperature: 0.6 })
+  const out = []
+  for (const p of (Array.isArray(raw?.picks) ? raw.picks : []).slice(0, 24)) {
+    if (!p?.title || !p?.artist) continue
+    const q = encodeURIComponent(`track:${String(p.title).slice(0, 60)} artist:${String(p.artist).split(/[,&]/)[0].slice(0, 40)}`)
+    const r = await fetchSpotifyApi(accessToken, `https://api.spotify.com/v1/search?type=track&limit=1&q=${q}`)
+    const x = spTrack(r.data?.tracks?.items?.[0], 'related')
+    if (x && !seen.has(x.sid)) {
+      seen.add(x.sid)
+      out.push({ ...x, because: String(p.because || '').slice(0, 40) })
+    }
+  }
+  return out
+}
+
+// account tier: in-app playback (Spotify Web Playback SDK) needs Premium
+export async function spotifyProfile() {
+  const token = await spotifyToken()
+  if (!token) return null
+  const r = await fetchSpotifyApi(token, 'https://api.spotify.com/v1/me')
+  return r.ok ? { name: r.data?.display_name || '', product: r.data?.product || 'unknown', country: r.data?.country || '' } : null
+}
+
+// one click: Kineta's own Spotify app id is built in (config.js); the user only approves on Spotify's page
 export async function connectSpotifyPkce(clientId, { lib, taste }) {
   if (!K?.spotifyPkceAuth) return { ok: false, error: 'Desktop app required for Spotify PKCE' }
-  const cid = String(clientId || '').trim()
+  const cid = String(clientId || CONFIG.spotifyClientId || '').trim()
+  if (!cid) return { ok: false, error: 'Spotify connection is not set up in this build yet' }
   const auth = await K.spotifyPkceAuth(cid)
   if (!auth?.ok) return auth || { ok: false, error: 'Spotify authorization failed' }
 
@@ -363,4 +449,62 @@ export async function refreshSpotifyPkce({ lib, taste }) {
 
 export async function disconnectSpotifyPkce() {
   await db.del('kv', PKCE_KV_KEY).catch(() => {})
+  await db.del('kv', LIB_KV_KEY).catch(() => {})
+}
+
+// a valid access token (refreshing it when needed)
+async function spotifyToken() {
+  const rec = await db.get('kv', PKCE_KV_KEY).catch(() => null)
+  if (!rec?.accessToken && !rec?.refreshToken) return null
+  if (Date.now() < (rec.expiresAt || 0) - 60000 && rec.accessToken) return rec.accessToken
+  if (!rec.refreshToken || !K?.spotifyPkceRefresh) return rec.accessToken || null
+  const ref = await K.spotifyPkceRefresh(rec.clientId, rec.refreshToken)
+  if (!ref?.ok) return null
+  rec.accessToken = ref.access_token
+  if (ref.refresh_token) rec.refreshToken = ref.refresh_token
+  rec.expiresAt = Date.now() + (ref.expires_in || 3600) * 1000
+  await db.put('kv', PKCE_KV_KEY, rec)
+  return rec.accessToken
+}
+
+// Songs that only exist on Spotify play in the user's own Spotify app (legal, full quality, their account);
+// Kineta follows along in Live mode with the show + synced lyrics. Premium can be started remotely; otherwise
+// the track is opened in the Spotify app.
+export async function playOnSpotify(track) {
+  const token = await spotifyToken()
+  const play = () =>
+    fetch('https://api.spotify.com/v1/me/player/play', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uris: [track.uri] })
+    }).catch(() => ({ ok: false, status: 0 }))
+  if (token) {
+    let r = await play()
+    if (r.ok || r.status === 204) return { ok: true, mode: 'remote' }
+    if (r.status === 403) {
+      K?.openExternal?.(track.uri)
+      return { ok: true, mode: 'opened', premium: false }
+    }
+    if (r.status === 404) {
+      // no active Spotify device: open the Spotify app here, wait until it registers, then start the song on it
+      K?.openExternal?.(track.uri)
+      for (let i = 0; i < 14; i++) {
+        await new Promise((res) => setTimeout(res, 900))
+        const d = await fetch('https://api.spotify.com/v1/me/player/devices', { headers: { Authorization: `Bearer ${token}` } })
+          .then((x) => x.json())
+          .catch(() => null)
+        const dev = (d?.devices || []).find((x) => x.type === 'Computer') || d?.devices?.[0]
+        if (!dev) continue
+        r = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(dev.id)}`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uris: [track.uri] })
+        }).catch(() => ({ ok: false, status: 0 }))
+        if (r.ok || r.status === 204) return { ok: true, mode: 'remote' }
+        if (r.status === 403) return { ok: true, mode: 'opened', premium: false }
+      }
+    }
+  }
+  K?.openExternal?.(track.uri)
+  return { ok: true, mode: 'opened' }
 }
