@@ -127,17 +127,47 @@ const coverFor = async (sp) => {
   return r?.ok ? `kmedia://file/${encodeURIComponent(r.path)}` : ''
 }
 
-// sp: { sid, uri, title, artist, album, cover, durationMs }
-export async function prepareStreamProgram(sp, { brief: wantBrief = true } = {}) {
-  const duration = (sp.durationMs || 0) / 1000
-  const track = { id: `sp-${sp.sid}`, sid: sp.sid, uri: sp.uri, title: sp.title, artist: sp.artist, album: sp.album || '', source: 'spotify', duration }
+const FONT_PACKS = {
+  sans: { flow: "'Inter'", line: "'Space Grotesk'", impact: "'Unbounded'", cinema: "'Inter'" },
+  serif: { flow: "'Fraunces'", line: "'Instrument Serif'", impact: "'Fraunces'", cinema: "'Instrument Serif'" },
+  display: { flow: "'Space Grotesk'", line: "'Unbounded'", impact: "'Unbounded'", cinema: "'Space Grotesk'" }
+}
+
+const FAMILY_BPM = { club: 126, bass: 142, pop: 118, world: 112, rock: 124, soul: 92, acoustic: 96, orchestral: 88, ambient: 84 }
+const FAMILY_ENERGY = { club: 0.76, bass: 0.8, pop: 0.64, world: 0.68, rock: 0.72, soul: 0.48, acoustic: 0.42, orchestral: 0.5, ambient: 0.34 }
+
+// sp: { sid, uri, title, artist, album, cover, durationMs, genreTags? }
+export async function prepareStreamProgram(sp, { brief: wantBrief = true, avoidWorlds = [], preferredWorlds = null, stage = null, artistGenres = null } = {}) {
+  const sid = sp.sid || String(sp.id || '').replace(/^sp-/, '')
+  const duration = sp.duration || (sp.durationMs || 0) / 1000 || 180
+  const track = {
+    id: `sp-${sid}`,
+    sid,
+    uri: sp.uri || `spotify:track:${sid}`,
+    title: sp.title,
+    artist: sp.artist,
+    album: sp.album || '',
+    cover: sp.cover || '',
+    source: 'spotify',
+    duration,
+    liked: !!sp.liked
+  }
   const [lyr, learned, coverSrc] = await Promise.all([
     fetchLyrics(track, duration).catch(() => null),
-    db.get('kv', `stream-learn:${sp.sid}`).catch(() => null),
-    coverFor(sp)
+    db.get('kv', `stream-learn:${sid}`).catch(() => null),
+    coverFor({ ...sp, sid })
   ])
   const timeline = lyr?.lines?.length ? buildTimeline(lyr, { duration }) : null
-  const g = grid(duration, learned)
+  const primary = normTitle(String(sp.artist || '').split(/[;,&]/)[0])
+  const seedGenres = [...(sp.genreTags || []), ...(artistGenres?.get?.(primary) || [])]
+  const itunes = await K?.json?.(
+    `https://itunes.apple.com/search?term=${encodeURIComponent(`${normTitle(sp.title)} ${String(sp.artist || '').split(/[,&]/)[0]}`)}&media=music&entity=song&limit=1`
+  ).catch(() => null)
+  const genre = itunes?.ok ? itunes.data?.results?.[0]?.primaryGenreName || '' : ''
+  track.genreTags = [...new Set([...seedGenres, ...(genre ? [genre] : [])].filter(Boolean))]
+  const fam = familyFromTags(track.genreTags) || sp.style?.family || 'pop'
+  const style = { family: fam }
+  const g = grid(duration, learned || { bpm: sp.bpm || FAMILY_BPM[fam] || 120, phase: 0 })
   const sections = sectionsFromLyrics(timeline, duration, learned)
   const analysis = {
     duration,
@@ -145,15 +175,19 @@ export async function prepareStreamProgram(sp, { brief: wantBrief = true } = {})
     beats: g.beats,
     downbeats: g.downbeats,
     sections,
-    impacts: [],
+    impacts: sections.filter((s) => s.type === 'drop' || s.type === 'chorus').map((s) => s.start),
     key: '',
-    features: learned?.features || { arousal: 0.55, valence: 0.5, brightness: 0.5, percussive: 0.4, bassRatio: 12, dynamics: 0.4 },
+    learnedCurve: learned?.energy ? { step: learned.step || 0.5, values: learned.energy } : null,
+    features: learned?.features || {
+      arousal: FAMILY_ENERGY[fam] ?? 0.58,
+      valence: 0.52,
+      brightness: 0.5,
+      percussive: fam === 'club' || fam === 'bass' ? 0.65 : 0.42,
+      bassRatio: fam === 'bass' || fam === 'club' ? 16 : 12,
+      dynamics: 0.42
+    },
     stream: true
   }
-  const itunes = await K.json(`https://itunes.apple.com/search?term=${encodeURIComponent(`${normTitle(sp.title)} ${sp.artist.split(/[,&]/)[0]}`)}&media=music&entity=song&limit=1`).catch(() => null)
-  const genre = itunes?.ok ? itunes.data?.results?.[0]?.primaryGenreName || '' : ''
-  track.genreTags = genre ? [genre] : []
-  const style = { family: familyFromTags([genre]) || 'pop' }
   const [palette, coverImg] = await Promise.all([
     paletteFromImage(coverSrc, track.id),
     new Promise((res) => {
@@ -165,13 +199,112 @@ export async function prepareStreamProgram(sp, { brief: wantBrief = true } = {})
       im.src = coverSrc
     })
   ])
-  const prog = { track, analysis, timeline, palette, coverImg, coverSrc, style, duration, stream: true, learned: !!learned }
+  const prog = { track, sp: { ...sp, sid, uri: track.uri, durationMs: duration * 1000 }, analysis, timeline, palette, coverImg, coverSrc, style, duration, stream: true, learned: !!learned }
   let brief = await cachedBrief(track.id)
   if (!brief && wantBrief && groq.ready) brief = await requestBrief(prog).catch(() => null)
   prog.brief = brief
-  prog.director = new Director({ analysis, style, timeline, track, brief })
+  prog.fontOverride = brief?.font ? FONT_PACKS[brief.font] || null : null
+  prog.director = new Director({
+    analysis,
+    style,
+    timeline,
+    track,
+    avoidWorlds: avoidWorlds.filter(Boolean),
+    preferredWorlds,
+    brief,
+    stage
+  })
   return prog
 }
+
+// Build planner-ready track records from the user's synced Spotify library (+ any learned tempo/energy)
+export async function streamPoolFromSpotify(spLib) {
+  if (!spLib) return []
+  const artistGenres = new Map()
+  for (const a of spLib.artists || []) {
+    const k = normTitle(a?.name || '')
+    if (k && a.genres?.length) artistGenres.set(k, a.genres)
+  }
+  const seen = new Set()
+  const raw = [...(spLib.top || []), ...(spLib.liked || []), ...(spLib.related || [])].filter(
+    (t) => t?.sid && (t.durationMs || 0) >= 75000 && !seen.has(t.sid) && seen.add(t.sid)
+  )
+  const out = await Promise.all(
+    raw.map(async (t) => {
+      const primary = normTitle(String(t.artist || '').split(/[;,&]/)[0])
+      const genres = artistGenres.get(primary) || []
+      const fam = familyFromTags([genres.join(' '), t.title, t.artist]) || 'pop'
+      const learned = await db.get('kv', `stream-learn:${t.sid}`).catch(() => null)
+      const duration = (t.durationMs || 180000) / 1000
+      const bpm = learned?.bpm || FAMILY_BPM[fam] || 120
+      const energy = learned?.features?.arousal ?? FAMILY_ENERGY[fam] ?? 0.6
+      return {
+        id: `sp-${t.sid}`,
+        sid: t.sid,
+        uri: t.uri || `spotify:track:${t.sid}`,
+        title: t.title,
+        artist: t.artist,
+        album: t.album || '',
+        cover: t.cover || '',
+        coverUrl: t.cover || '',
+        duration,
+        durationMs: t.durationMs || duration * 1000,
+        bpm,
+        tagBpm: bpm,
+        energy,
+        genreTags: genres,
+        style: { family: fam },
+        source: 'spotify',
+        stream: true,
+        state: 'ready',
+        liked: t.kind === 'liked' || t.kind === 'top'
+      }
+    })
+  )
+  return out
+}
+
+// Musical envelope synthesis when system loopback audio isn't flowing (e.g. macOS permission pending or silent device)
+export function syntheticStreamFeats(prog, t) {
+  const A = prog?.analysis
+  const bpm = A?.bpm || 120
+  const beatLen = 60 / bpm
+  const phase = (((t % beatLen) + beatLen) % beatLen) / beatLen
+  const beatN = Math.max(0, Math.floor(t / beatLen))
+  let sec = A?.sections?.find((s) => t >= s.start && t < s.end) || A?.sections?.[0]
+  let lvl = sec?.level ?? 0.58
+  if (A?.learnedCurve?.values?.length) {
+    const idx = clamp(Math.floor(t / A.learnedCurve.step), 0, A.learnedCurve.values.length - 1)
+    lvl = lerp(lvl, A.learnedCurve.values[idx], 0.7)
+  }
+  const pulse = Math.exp(-phase / 0.16)
+  const offPulse = Math.exp(-(((phase + 0.5) % 1) / 0.14))
+  const isDrop = sec?.type === 'drop' || sec?.type === 'chorus'
+  const kick = clamp(pulse * (isDrop ? 0.92 : sec?.type === 'break' || sec?.type === 'intro' ? 0.35 : 0.68))
+  const snare = beatN % 2 === 1 ? clamp(pulse * (isDrop ? 0.82 : 0.52)) : clamp(offPulse * 0.18)
+  let vocal = 0.25
+  if (prog?.timeline?.lines?.length) {
+    const singing = prog.timeline.lines.some((l) => t >= l.start - 0.15 && t <= l.end + 0.2)
+    vocal = singing ? clamp(0.55 + 0.25 * Math.sin(t * 3.1)) : 0.08
+  }
+  return {
+    rms: clamp(lvl * 0.78 + kick * 0.18),
+    energy: clamp(lvl),
+    sub: clamp(lvl * 0.7 + kick * 0.35),
+    bass: clamp(lvl * 0.72 + kick * 0.3),
+    mid: clamp(lvl * 0.65 + vocal * 0.3),
+    high: clamp(lvl * 0.55 + snare * 0.35),
+    kick,
+    snare,
+    flux: clamp(kick * 0.5 + snare * 0.4),
+    vocal,
+    bpm,
+    beatPhase: phase,
+    beatN
+  }
+}
+
+const lerp = (a, b, x) => a + (b - a) * x
 
 // learned while it plays: tempo + phase + energy per 0.5 s (features only; nothing of the audio is kept)
 export async function learnStream(sid, samples, bpmEst, firstKick) {

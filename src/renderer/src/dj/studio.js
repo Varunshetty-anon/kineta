@@ -8,6 +8,7 @@
 //   (full songs, headliner stage design, no DJ tricks).
 import { planSet, filterCandidates, ARCHETYPES, VIBES } from './planner.js'
 import { prepareProgram } from '../core/prepare.js'
+import { prepareStreamProgram, streamPoolFromSpotify } from '../core/streamPrep.js'
 import { requestBrief, cachedBrief } from '../ai/brief.js'
 import { groq } from '../ai/groq.js'
 import { WORLDS } from '../show/scenes.js'
@@ -68,6 +69,9 @@ export class DJStudio {
     if (s) this.state = { stats: {}, built: 0, ...s }
     bus.on('dj:track', ({ index }) => this.onTrack(index))
     bus.on('dj:end', () => this.onSetEnd(true))
+    bus.on('spotify:library', () => {
+      if (!this.state.current && !this.building) this.ensure().then(() => this.app.view?.name === 'home' && this.app.renderHome())
+    })
   }
 
   save() {
@@ -78,26 +82,44 @@ export class DJStudio {
     return this.lib.all().filter((t) => t.state === 'ready')
   }
 
-  // ------------------------------------------------------------ choosing what kind of set to make
-  concertCandidates(pool) {
-    const by = new Map()
-    for (const t of pool) {
-      const a = primaryArtist(t.artist)
-      if (!a || a.length < 2) continue
-      if (!by.has(a)) by.set(a, [])
-      by.get(a).push(t)
-    }
-    return [...by.entries()].filter(([, ts]) => ts.length >= 4).map(([artist, tracks]) => ({ artist, tracks, name: tracks[0].artist.split(/[;,&]/)[0].trim() }))
+  async streamPool() {
+    return await streamPoolFromSpotify(this.app?.spLib)
   }
 
-  chooseKind(pool, seed) {
+  // ------------------------------------------------------------ choosing what kind of set to make
+  concertCandidates(pool, spPool = []) {
+    const group = (list, stream) => {
+      const by = new Map()
+      for (const t of list) {
+        const a = primaryArtist(t.artist)
+        if (!a || a.length < 2) continue
+        if (!by.has(a)) by.set(a, [])
+        by.get(a).push(t)
+      }
+      return [...by.entries()]
+        .filter(([, ts]) => ts.length >= 4)
+        .map(([artist, tracks]) => ({ artist, tracks, name: tracks[0].artist.split(/[;,&]/)[0].trim(), stream }))
+    }
+    const localCands = group(pool, false)
+    const have = new Set(localCands.map((c) => c.artist))
+    const spCands = group(spPool, true).filter((c) => !have.has(c.artist))
+    return [...localCands, ...spCands]
+  }
+
+  chooseKind(pool, seed, spPool = []) {
     const r = rng(hashString(`studio:${seed}`))
     const h = new Date().getHours()
     const last = this.state.current?.kind
     const opts = []
-    for (const key of ARCHETYPES) if (filterCandidates(pool, key).length >= 5) opts.push({ kind: key })
-    for (const c of this.concertCandidates(pool)) opts.push({ kind: 'concert', artist: c.artist, name: c.name, tracks: c.tracks })
-    if (!opts.length) return { kind: 'mainstage' }
+    if (pool.length >= 4) {
+      for (const key of ARCHETYPES) if (filterCandidates(pool, key).length >= 5) opts.push({ kind: key, stream: false })
+    } else if (spPool.length >= 4) {
+      for (const key of ARCHETYPES) if (filterCandidates(spPool, key).length >= 4) opts.push({ kind: key, stream: true })
+    }
+    for (const c of this.concertCandidates(pool, spPool)) {
+      opts.push({ kind: 'concert', artist: c.artist, name: c.name, tracks: c.tracks, stream: !!c.stream })
+    }
+    if (!opts.length) return { kind: 'mainstage', stream: pool.length < 4 && spPool.length >= 4 }
     const fam = this.lib.tasteWeights?.() || {}
     // Thompson-style draw from each kind's Beta(a, b) of "watched it through"
     const draw = (o) => {
@@ -136,7 +158,8 @@ export class DJStudio {
 
   async aiStage(plan, choice, stage) {
     if (!groq.ready || !groq.canSpend('smart')) return stage
-    const tracks = plan.steps.map((s) => this.lib.get(s.id)).filter(Boolean).slice(0, 14)
+    const streamMap = new Map((plan.streamTracks || []).map((t) => [t.id, t]))
+    const tracks = plan.steps.map((s) => this.lib.get(s.id) || streamMap.get(s.id)).filter(Boolean).slice(0, 14)
     const allowed = Object.keys(WORLDS)
     const sys = `You design the stage for a whole DJ set or concert in a music visualizer. One coherent show identity across all songs, like a real festival or tour production. Follow the art-direction rules: restraint, darkness, no neon unless the music is cyber, no glow haze. Reply ONLY with JSON:
 { "title": "short set title (max 5 words, no emojis)", "worlds": ["1-2 world keys from: ${allowed.join(', ')}"], "grade": { "dark": 0..1, "desat": 0..0.6, "grain": 0..0.1, "bloom": 0.3..0.8 }, "look": "one sentence stage concept" }`
@@ -165,7 +188,7 @@ export class DJStudio {
     }
   }
 
-  planFor(choice, pool, seed, history = []) {
+  planFor(choice, pool, seed, history = [], spPool = []) {
     const day = todayKey()
     if (choice.kind === 'concert') {
       const plan = planSet(choice.tracks, { vibe: 'concert', day, gen: seed, history, length: Math.min(12, choice.tracks.length), score: (t) => this.taste.score(t) })
@@ -178,36 +201,50 @@ export class DJStudio {
       plan.title = `${choice.name} · Live`
       plan.label = 'Concert'
       plan.headliner = choice.name
+      if (choice.stream) {
+        const byId = new Map(choice.tracks.map((t) => [t.id, t]))
+        plan.stream = true
+        plan.streamTracks = ids.map((id) => byId.get(id)).filter(Boolean)
+      }
       return plan
     }
-    return planSet(pool, {
+    const useStream = !!choice.stream
+    const srcPool = useStream ? spPool : pool
+    const plan = planSet(srcPool, {
       vibe: choice.kind,
       day,
       gen: seed,
       history,
-      length: Math.min(14, pool.length),
+      length: Math.min(14, srcPool.length),
       taste: this.lib.tasteWeights?.() || {},
       score: (t) => this.taste.score(t)
     })
+    if (plan && useStream) {
+      const byId = new Map(srcPool.map((t) => [t.id, t]))
+      plan.stream = true
+      plan.streamTracks = plan.steps.map((s) => byId.get(s.id)).filter(Boolean)
+    }
+    return plan
   }
 
   async buildSet() {
     if (this.building) return null
     const pool = this.ready()
-    if (pool.length < 4) return null
+    const spPool = await this.streamPool()
+    if (pool.length < 4 && spPool.length < 4) return null
     this.building = true
     try {
       const seed = (this.state.built || 0) + 1
-      const choice = this.chooseKind(pool, `${todayKey()}:${seed}`)
+      const choice = this.chooseKind(pool, `${todayKey()}:${seed}`, spPool)
       const history = [this.state.current?.plan?.steps?.map((s) => s.id) || []]
-      const plan = this.planFor(choice, pool, seed, history)
+      const plan = this.planFor(choice, pool, seed, history, spPool)
       if (!plan) return null
       let stage = this.stageFor(choice, `${seed}:${plan.id}`)
       stage = await this.aiStage(plan, choice, stage)
       if (stage?.aiTitle && choice.kind !== 'concert') plan.title = stage.aiTitle
       plan.stage = stage
       if (stage?.worlds?.length) plan.worlds = stage.worlds
-      const set = { id: `set-${Date.now()}`, kind: choice.kind, artist: choice.artist || null, explore: !!choice.explore, plan, ready: false, builtAt: Date.now(), reached: 0, completed: false }
+      const set = { id: `set-${Date.now()}`, kind: choice.kind, artist: choice.artist || null, stream: !!plan.stream, explore: !!choice.explore, plan, ready: false, builtAt: Date.now(), reached: 0, completed: false }
       this.state.built = seed
       return set
     } finally {
@@ -219,17 +256,28 @@ export class DJStudio {
   async prebuild(set) {
     if (!set || set.ready) return set
     if (groq.ready) {
+      const streamMap = new Map((set.plan.streamTracks || []).map((t) => [t.id, t]))
       for (const st of set.plan.steps) {
         if (this.app.mode === 'dj' && this.state.current?.id === set.id) break // never compete with live playback
         // decoding + analysis while a show is on screen costs frames: wait until the show is closed
         while (this.app.show?.isOpen) await new Promise((r) => setTimeout(r, 4000))
-        const t = this.lib.get(st.id)
-        if (!t || (await cachedBrief(t.id))) continue
-        try {
-          const prog = await prepareProgram(this.lib, t, { preferredWorlds: set.plan.worlds || null })
-          await requestBrief(prog)
-        } catch (err) {
-          console.warn('[studio] brief', t.title, err?.message || err)
+        if (set.plan.stream) {
+          const sp = streamMap.get(st.id)
+          if (!sp || (await cachedBrief(sp.id))) continue
+          try {
+            await prepareStreamProgram(sp, { brief: true, preferredWorlds: set.plan.worlds || null, stage: set.plan.stage || null })
+          } catch (err) {
+            console.warn('[studio] stream brief', sp.title, err?.message || err)
+          }
+        } else {
+          const t = this.lib.get(st.id)
+          if (!t || (await cachedBrief(t.id))) continue
+          try {
+            const prog = await prepareProgram(this.lib, t, { preferredWorlds: set.plan.worlds || null, stage: set.plan.stage || null })
+            await requestBrief(prog)
+          } catch (err) {
+            console.warn('[studio] brief', t.title, err?.message || err)
+          }
         }
         await new Promise((r) => setTimeout(r, 1200))
       }

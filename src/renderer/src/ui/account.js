@@ -191,20 +191,44 @@ export function spotifyShelves(app) {
   return shelf('Your top on Spotify', L.top) + shelf('Liked on Spotify', L.liked) + shelf('Picked for you', L.related)
 }
 
-// a Spotify-only song: play it in the user's Spotify app and follow it with the live show + synced lyrics
-export async function playSpotifyTrack(app, sid) {
+// a Spotify-only song: play it inside Kineta when DRM permits, otherwise in the user's Spotify app, and open the designed show
+export async function playSpotifyTrack(app, sid, customQueue = null) {
   const L = app.spLib || {}
-  const t = [...(L.top || []), ...(L.liked || []), ...(L.related || [])].find((x) => x.sid === sid)
+  const shelves = [L.top || [], L.liked || [], L.related || []]
+  const list = customQueue || shelves.find((s) => s.some((x) => x.sid === sid)) || shelves.flat()
+  const t = list.find((x) => x.sid === sid)
   if (!t) return
-  // 1st choice: play INSIDE Kineta (Spotify's in-app player). Fallback: remote-control the user's Spotify app.
+  const seq = (app._spPlaySeq = (app._spPlaySeq || 0) + 1)
+  clearTimeout(app._spStartTimer)
+  app.spQueue = list
+  app.spQi = list.findIndex((x) => x.sid === sid)
+  if (app.mode === 'dj') app.stopDJ()
+  app.automix?.cancelTransition()
+  app.engine.decks.forEach((d) => d.stop())
+
+  // 1st choice: play INSIDE Kineta (verified Widevine audio). Instant fallback: remote-control the user's Spotify app.
   const { playInKineta } = await import('../sources/spotifyPlayer.js')
   const inApp = await playInKineta(t.uri).catch(() => ({ ok: false }))
+  if (seq !== app._spPlaySeq) return
   if (inApp.ok) {
     app.toast(`Playing in Kineta · ${t.title}`)
-    setTimeout(() => app.startLive?.(), 600)
+    if (app.mode === 'live') app._seedLiveTrack?.(t)
+    else app.startLive?.({ spSeed: t })
     return
   }
   const res = await playOnSpotify(t)
-  app.toast(res.mode === 'remote' ? `Playing in Spotify · ${t.title}` : res.premium === false ? 'Spotify Free: press play in Spotify, Kineta follows with the show' : 'Opened in Spotify · press play there')
-  setTimeout(() => app.startLive?.(), res.mode === 'remote' ? 1200 : 2500)
+  if (seq !== app._spPlaySeq) return
+  app.toast(
+    res.mode === 'remote'
+      ? `Playing in Spotify · ${t.title}`
+      : res.premium === false
+        ? 'Spotify Free: press play in Spotify, Kineta follows with the show'
+        : 'Opened in Spotify · press play there'
+  )
+  if (app.mode === 'live') app._seedLiveTrack?.(t)
+  else {
+    app._spStartTimer = setTimeout(() => {
+      if (seq === app._spPlaySeq) app.startLive?.({ spSeed: t })
+    }, res.mode === 'remote' ? 450 : 1200)
+  }
 }
