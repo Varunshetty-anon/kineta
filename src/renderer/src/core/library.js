@@ -291,8 +291,19 @@ export class Library {
       try {
         await this.analyze(t)
       } catch (err) {
+        const msg = String(err?.message || err)
+        // rate limits / server hiccups / timeouts are not the song's fault: back off and retry later
+        // (Audius answers 429 when a network sends too many downloads at once)
+        if (/HTTP (429|5\d\d)|timeout|timed out|ECONNRESET|ETIMEDOUT|net::ERR/i.test(msg) && (t.retries || 0) < 5) {
+          const retries = (t.retries || 0) + 1
+          const wait = Math.min(30 * 60e3, 60e3 * 2 ** (retries - 1))
+          console.warn('[library] will retry', t.title, msg, `in ${Math.round(wait / 1000)} s`)
+          await this.patch(t.id, { state: 'new', retries, progress: 0 })
+          setTimeout(() => this.enqueue(this.tracks.get(t.id)), wait)
+          continue
+        }
         console.error('[library] analysis failed', t.title, err)
-        await this.patch(t.id, { state: 'error', error: String(err?.message || err) })
+        await this.patch(t.id, { state: 'error', error: msg })
       }
     }
     this.busy = false

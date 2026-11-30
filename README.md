@@ -165,6 +165,15 @@ Nothing is authored per song. For each track the Director:
 4. every show session reports watch time -> `genome.learn` -> tomorrow's breeding keeps winners, mutates them, adds newborns.
 Add a new visual element = add a GLSL function in `shaders.js` (gated by an amount uniform), pass it in `show.js` uniform list, add a gene in `breeder.js`, allow it in `WORLD_GENES`, optionally use it in seed recipes in `scenes.js`.
 
+### Repository, CI and releasing (Windows + macOS)
+- Code lives in the private GitHub repo **Varunshetty-anon/kineta** (branch `main`). Commit + push every finished change.
+- Every push runs `.github/workflows/build.yml`: lint -> beat-tracker test -> package -> launch the packaged app and run
+  `tools/smoke.mjs` on **windows-latest** and **macos-latest** (Apple Silicon; packages arm64 + x64). Installers
+  (`.exe`, `.dmg`, `.zip`) are attached to the run as artifacts (Actions tab -> run -> Artifacts).
+- A change is only "done" when BOTH jobs are green. Mac packages cannot be built on Windows; CI is the Mac build.
+- Locally on Windows before pushing: `npm run verify`, `npm run build:win`, `npm run smoke:win`.
+- Mac builds are ad-hoc signed (no Apple Developer ID yet): first launch = right-click -> Open.
+
 ### Testing workflow (do this every change)
 ```
 set KINETA_DEBUG_PORT=9222 && npx electron-vite dev        (PowerShell: $env:KINETA_DEBUG_PORT='9222'; npx electron-vite dev)

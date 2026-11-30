@@ -42,7 +42,7 @@ await new Promise((r, j) => ((ws.onopen = r), (ws.onerror = j)))
 let id = 0
 const pending = new Map()
 const errors = []
-const NOISE = /net::ERR|Failed to fetch|ERR_INTERNET|ERR_NAME|audius|lrclib|itunes|supabase|groq|ERR_CONNECTION|NetworkError|Load failed/i
+const NOISE = /HTTP (4\d\d|5\d\d)|will retry|net::ERR|Failed to fetch|ERR_INTERNET|ERR_NAME|audius|lrclib|itunes|supabase|groq|ERR_CONNECTION|NetworkError|Load failed/i
 ws.onmessage = (m) => {
   const d = JSON.parse(m.data)
   if (d.id && pending.has(d.id)) {
