@@ -8,7 +8,7 @@ import { runMusicAnalyst, runStageChoreographer, runLyricTypographer } from './s
 import { WORLDS } from '../show/scenes.js'
 import { genome } from '../show/genome.js'
 import { db } from '../core/db.js'
-import { clamp } from '../core/util.js'
+import { clamp, hashString } from '../core/util.js'
 
 export const BRIEF_V = 5 // bump when the schema or vocabulary changes -> old cached briefs are ignored
 
@@ -308,4 +308,45 @@ export function requestBrief(prog) {
 
 export function describeWorld(k) {
   return WORLD_NOTES[k] || k
+}
+
+
+// Live mode (Spotify / any app): no audio analysis exists, so the song is identified by metadata + lyrics and the
+// model designs a section-by-section brief that the LiveDirector follows. Same art-direction bible, same
+// deterministic slop critic, cached per song (designed once).
+const liveInflight = new Map()
+export function requestLiveBrief({ key, title, artist, album = '', genre = '', duration = 0, lyrics = [] }) {
+  const ck = `brief:live:${hashString(key)}:${BRIEF_V}`
+  if (liveInflight.has(ck)) return liveInflight.get(ck)
+  const p = (async () => {
+    const hit = await db.get('kv', ck).catch(() => null)
+    if (hit) return hit
+    if (!groq.ready) return null
+    const uniq = [...new Set(lyrics.filter(Boolean))].slice(0, 12)
+    const d = {
+      title,
+      artist,
+      album,
+      genreTags: genre ? [genre] : [],
+      script: scriptOf(uniq.join(' ') + ' ' + title).name,
+      duration: Math.round(duration),
+      lyrics: uniq.length ? { excerpt: uniq } : null
+    }
+    const prompt = `${ART_BIBLE}
+${vocabularyText()}
+${schemaText()}
+LIVE MODE: there is no audio analysis; identify the song from its metadata and lyrics (you may know it) and give
+sections for intro, verse, build, drop, chorus, break and outro. Leave "moments" empty.
+SONG DOSSIER:
+${JSON.stringify(d)}`
+    const raw = await groq.chatJSON('smart', SYSTEM, prompt, { maxTokens: 1500, temperature: 0.7 })
+    const brief = validateBrief(raw, { duration, analysis: { features: {}, sections: [] }, track: { genreTags: d.genreTags } })
+    if (!brief) return null
+    brief.live = true
+    brief.at = Date.now()
+    await db.put('kv', ck, brief)
+    return brief
+  })().finally(() => liveInflight.delete(ck))
+  liveInflight.set(ck, p)
+  return p
 }

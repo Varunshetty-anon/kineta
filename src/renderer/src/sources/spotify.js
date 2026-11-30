@@ -508,3 +508,29 @@ export async function playOnSpotify(track) {
   K?.openExternal?.(track.uri)
   return { ok: true, mode: 'opened' }
 }
+
+// Exactly what Spotify is playing right now and where (millisecond position, measured at the request midpoint so
+// network latency doesn't skew lyric sync). null when nothing is playing.
+export async function currentlyPlaying() {
+  const token = await spotifyToken()
+  if (!token) return null
+  const t0 = Date.now()
+  const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing?additional_types=track', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null)
+  const t1 = Date.now()
+  if (!r || r.status === 204 || !r.ok) return null
+  const d = await r.json().catch(() => null)
+  const it = d?.item
+  if (!it?.id) return null
+  return {
+    id: it.id,
+    uri: it.uri,
+    title: it.name || '',
+    artist: (it.artists || []).map((a) => a.name).join(', '),
+    album: it.album?.name || '',
+    cover: it.album?.images?.[0]?.url || '',
+    durationMs: it.duration_ms || 0,
+    progressMs: d.progress_ms || 0,
+    isPlaying: !!d.is_playing,
+    at: (t0 + t1) / 2
+  }
+}

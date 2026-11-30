@@ -41,14 +41,17 @@ function score(rec, track, duration) {
   if (rec.instrumental) s -= 8
   s += similarity(rec.trackName, track.title) * 3
   const artists = splitArtists(track.artist)
-  s += Math.max(0, ...artists.map((a) => similarity(rec.artistName, a))) * 2
+  const artistSim = Math.max(0, ...artists.map((a) => similarity(rec.artistName, a)))
+  s += artistSim * 2
+  // same title + similar length by a DIFFERENT artist is another song: never show its lyrics (no lyrics beats wrong lyrics)
+  if (artists.length && artistSim < 0.45) s -= 6
   return s
 }
 
 export async function fetchLyrics(track, duration) {
   const cacheKey = track.id
   const cached = await db.get('lyrics', cacheKey).catch(() => null)
-  if (cached && cached.v === 3) return cached
+  if (cached && cached.v === 4) return cached
 
   const title = normTitle(track.title) || track.title
   const artists = splitArtists(track.artist)
@@ -76,7 +79,7 @@ export async function fetchLyrics(track, duration) {
     .map((r) => ({ r, s: score(r, track, duration) }))
     .sort((a, b) => b.s - a.s)
 
-  let out = { v: 3, kind: 'none', lines: [], source: null }
+  let out = { v: 4, kind: 'none', lines: [], source: null }
   const best = ranked.find((x) => x.s > 3 && (x.r.syncedLyrics || x.r.lyricsfile))
   if (best) {
     const r = best.r
@@ -95,14 +98,14 @@ export async function fetchLyrics(track, duration) {
       if (lines.some((l) => l.words.length)) kind = 'word'
     }
     out = {
-      v: 3,
+      v: 4,
       kind: lines.length ? kind : 'none',
       lines,
       source: { id: r.id, title: r.trackName, artist: r.artistName, duration: r.duration },
       durationDelta: duration ? (r.duration || 0) - duration : 0
     }
   } else if (ranked.some((x) => x.r.instrumental && x.s > 2)) {
-    out = { v: 3, kind: 'instrumental', lines: [], source: null }
+    out = { v: 4, kind: 'instrumental', lines: [], source: null }
   }
   db.put('lyrics', cacheKey, out).catch(() => {})
   return out
@@ -111,8 +114,8 @@ export async function fetchLyrics(track, duration) {
 export function parseUserLyrics(text) {
   if (/^\s*version:|^\s*lines:/m.test(text)) {
     const { lines } = parseLyricsFile(text)
-    return { v: 3, kind: lines.some((l) => l.words.length) ? 'word' : 'line', lines, source: { user: true } }
+    return { v: 4, kind: lines.some((l) => l.words.length) ? 'word' : 'line', lines, source: { user: true } }
   }
   const lines = parseLrc(text)
-  return { v: 3, kind: lines.some((l) => l.words.length) ? 'word' : 'line', lines, source: { user: true } }
+  return { v: 4, kind: lines.some((l) => l.words.length) ? 'word' : 'line', lines, source: { user: true } }
 }

@@ -1,5 +1,5 @@
-import { makeLook } from './scenes.js'
-import { blendLooks } from './director.js'
+import { makeLook, recipesFor, composeLook, WORLDS } from './scenes.js'
+import { blendLooks, capElements, ELEMENT_KEYS } from './director.js'
 import { rng, clamp } from '../core/util.js'
 
 // Reactive director for system audio: tracks energy states with hysteresis,
@@ -25,10 +25,48 @@ export class LiveDirector {
     }
   }
 
+  // an AI live brief (ai/brief.js requestLiveBrief) gives THIS song its world + per-section design
+  setBrief(brief) {
+    if (!brief?.world || !WORLDS[brief.world]) return
+    this.brief = brief
+    this.world = brief.world
+    this.switchTo(this.state, 1.2)
+  }
+
+  clearBrief() {
+    this.brief = null
+    this.world = null
+  }
+
+  lookFor(state, ctx) {
+    if (!this.world) return makeLook(this.family, state, this.r, ctx)
+    const { list } = recipesFor(this.world, state)
+    const look = composeLook(this.world, state, this.r.pick(list), this.r, ctx)
+    const alias = { chorus: 'drop', drop: 'chorus', intro: 'verse', outro: 'break' }
+    const sec = this.brief?.sections?.[state] || this.brief?.sections?.[alias[state]]
+    const g = this.brief?.grade || {}
+    if (g.dark != null) look.dark = g.dark
+    if (g.desat != null) look.desat = g.desat
+    if (g.grain != null) look.grain = g.grain
+    if (g.bloom != null) look.bloomAmt = g.bloom
+    if (sec?.elements) {
+      for (const k of ELEMENT_KEYS) look[k] = sec.elements[k] != null ? sec.elements[k] * (0.85 + this.r() * 0.3) : 0
+      if (sec.elements.coverAmt != null) look.coverAmt = sec.elements.coverAmt
+    }
+    if (sec?.beams === null) look.beams = { ...look.beams, amt: 0 }
+    else if (sec?.beams) look.beams = { ...look.beams, ...sec.beams }
+    if (sec?.strobe) {
+      look.strobeMode = sec.strobe
+      look.strobeAmt = sec.strobe === 'off' ? 0 : Math.max(look.strobeAmt || 0, 0.25)
+    }
+    if (sec?.lyric?.mode) look.lyric = sec.lyric.mode
+    return capElements(look, ['intro', 'verse', 'break', 'outro'].includes(state) ? 2 : 3)
+  }
+
   switchTo(state, fade, ctx = {}) {
     this.prevLook = this.currentLook ?? this.look
     this.state = state
-    this.look = makeLook(this.family, state, this.r, { level: ctx.level ?? 0.7, isPeak: ctx.isPeak })
+    this.look = this.lookFor(state, { level: ctx.level ?? 0.7, isPeak: ctx.isPeak })
     this.fadeStart = performance.now()
     this.fade = fade
     this.since = performance.now()

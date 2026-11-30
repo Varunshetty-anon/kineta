@@ -1151,47 +1151,97 @@ export class App {
     this.show.open('live')
     document.body.classList.add('show-open')
     K?.toggleFullscreen(true)
+    // ---- what is playing + exactly where. Spotify (when connected) is the source of truth: exact track id, official
+    // cover, millisecond position. Windows/macOS media info covers every other app. A generation counter drops
+    // stale lookups, so a slow fetch for the previous song can never overwrite the current one.
+    let gen = 0
+    let lastKey = ''
+    let spotifyAt = 0
+    const setPosition = (pos, at, playing, dur) => {
+      const predicted = np.status === 'Playing' ? np.position + (at - np.updated) / 1000 : np.position
+      // keep the clock smooth: only snap when the real position has drifted (seek, pause, track change)
+      if (np.status !== (playing ? 'Playing' : 'Paused') || Math.abs(predicted - pos) > 0.12) {
+        np.position = pos
+        np.updated = at
+      }
+      np.status = playing ? 'Playing' : 'Paused'
+      if (dur) liveProg.duration = dur
+    }
+    // one identity per song whichever source reports it (Spotify API vs OS media info used to flip-flop)
+    const songKey = (title, artist) => `${normTitle(title)}::${normTitle(String(artist || '').split(/[;,&]/)[0])}`
+    const applyTrack = async ({ title, artist, album = '', duration = 0, cover = '' }) => {
+      const key = songKey(title, artist)
+      if (key === lastKey || !title) return
+      lastKey = key
+      const my = ++gen
+      const track = { id: `np-${hashString(key)}`, title, artist: artist || '', album, primaryArtist: (artist || '').split(/[;,&]/)[0].trim() }
+      liveProg.track = track
+      liveProg.timeline = null // never show the previous song's lyrics over a new song
+      this.show.setLive(liveProg)
+      const meta = await K.json(`https://itunes.apple.com/search?term=${encodeURIComponent(`${normTitle(title)} ${track.primaryArtist}`)}&media=music&entity=song&limit=3`).catch(() => null)
+      if (my !== gen) return
+      const hit = meta?.ok ? meta.data?.results?.[0] : null
+      const art = cover || (hit?.artworkUrl100 ? hit.artworkUrl100.replace('100x100bb', '1000x1000bb') : '')
+      let coverSrc = ''
+      if (art) {
+        const r = await K.cacheFetch(art, `np-art-${track.id}`, 'cover')
+        if (r.ok) coverSrc = `kmedia://file/${encodeURIComponent(r.path)}`
+      }
+      if (my !== gen) return
+      const fam = familyFromTags([hit?.primaryGenreName || '']) || 'pop'
+      const palette = await paletteFromImage(coverSrc, track.id)
+      const coverImg = await new Promise((res) => {
+        if (!coverSrc) return res(null)
+        const im = new Image()
+        im.crossOrigin = 'anonymous'
+        im.onload = () => res(im)
+        im.onerror = () => res(null)
+        im.src = coverSrc
+      })
+      const lyr = await fetchLyrics(track, duration).catch(() => null)
+      if (my !== gen) return
+      director.clearBrief()
+      director.setFamily(fam)
+      liveProg.style = { family: fam }
+      // the AI designs this song's show (cached per song); applied when it arrives, if the song is still playing
+      import('../ai/brief.js')
+        .then(({ requestLiveBrief }) =>
+          requestLiveBrief({ key, title, artist, album, genre: hit?.primaryGenreName || '', duration, lyrics: (lyr?.lines || []).map((l) => (l.text || l.words?.map((w) => w.text).join('') || '').trim()) })
+        )
+        .then((b) => b && my === gen && director.setBrief(b))
+        .catch(() => {})
+      liveProg.palette = palette
+      liveProg.coverSrc = coverSrc
+      liveProg.coverImg = coverImg
+      liveProg.timeline = lyr?.lines?.length ? buildTimeline(lyr, { duration }) : null
+      this.show.coverKey = null
+      this.show.setLive(liveProg)
+      this.setNowPlaying({ ...track, coverSrc }, null)
+    }
+    // Spotify Web API: poll every 1.5 s while live
+    const sp = await import('../sources/spotify.js')
+    clearInterval(this.spPoll)
+    if ((await sp.getSpotifyPkceStatus().catch(() => null))?.connected) {
+      const poll = async () => {
+        if (this.mode !== 'live') return clearInterval(this.spPoll)
+        const c = await sp.currentlyPlaying().catch(() => null)
+        if (!c) return
+        spotifyAt = Date.now()
+        setPosition(c.progressMs / 1000, c.at, c.isPlaying, c.durationMs / 1000)
+        applyTrack({ title: c.title, artist: c.artist, album: c.album, duration: c.durationMs / 1000, cover: c.cover })
+      }
+      poll()
+      this.spPoll = setInterval(poll, 1500)
+    }
     if (K?.startNowPlaying) {
       await K.startNowPlaying()
-      let lastKey = ''
       this.npOff?.()
       this.npOff = K.onNowPlaying(async (d) => {
-        if (d.none) return
-        np.position = d.position || 0
-        np.updated = d.updated || Date.now()
-        np.status = d.status
-        liveProg.duration = d.duration || 0
-        const key = `${d.title}::${d.artist}`
-        if (key === lastKey || !d.title) return
-        lastKey = key
-        const track = { id: `np-${hashString(key)}`, title: d.title, artist: d.artist || '', primaryArtist: (d.artist || '').split(/[;,&]/)[0].trim() }
-        liveProg.track = track
-        const meta = await K.json(`https://itunes.apple.com/search?term=${encodeURIComponent(`${normTitle(d.title)} ${track.primaryArtist}`)}&media=music&entity=song&limit=3`)
-        const hit = meta.ok ? meta.data?.results?.[0] : null
-        const art = hit?.artworkUrl100 ? hit.artworkUrl100.replace('100x100bb', '1000x1000bb') : ''
-        let coverSrc = ''
-        if (art) {
-          const r = await K.cacheFetch(art, `np-art-${track.id}`, 'cover')
-          if (r.ok) coverSrc = `kmedia://file/${encodeURIComponent(r.path)}`
-        }
-        const fam = familyFromTags([hit?.primaryGenreName || '']) || 'pop'
-        director.setFamily(fam)
-        liveProg.style = { family: fam }
-        liveProg.palette = await paletteFromImage(coverSrc, track.id)
-        liveProg.coverSrc = coverSrc
-        liveProg.coverImg = await new Promise((res) => {
-          if (!coverSrc) return res(null)
-          const im = new Image()
-          im.crossOrigin = 'anonymous'
-          im.onload = () => res(im)
-          im.onerror = () => res(null)
-          im.src = coverSrc
-        })
-        const lyr = await fetchLyrics(track, d.duration || 0).catch(() => null)
-        liveProg.timeline = lyr?.lines?.length ? buildTimeline(lyr, { duration: d.duration || 0 }) : null
-        this.show.coverKey = null
-        this.show.setLive(liveProg)
-        this.setNowPlaying({ ...track, coverSrc }, null)
+        if (d.none || !d.title) return
+        // Spotify's own feed is exact: for the Spotify app, OS media info is only a fallback when that feed is down
+        if (/spotify/i.test(d.app || '') && Date.now() - spotifyAt < 12000) return
+        setPosition(d.position || 0, d.updated || Date.now(), d.status === 'Playing', d.duration || 0)
+        applyTrack({ title: d.title, artist: d.artist, album: d.album, duration: d.duration || 0 })
       })
     }
   }
@@ -1199,6 +1249,7 @@ export class App {
   stopLive() {
     this.engine.stopLive()
     this.npOff?.()
+    clearInterval(this.spPoll)
     this.mode = 'idle'
   }
 

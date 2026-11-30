@@ -128,6 +128,41 @@ export function buildTimeline(lyr, { duration = 0, analysis = null } = {}) {
     }
   }
 
+  // per-line snap (line-timed lyrics only): community LRC timestamps are often 0.2-0.5 s early/late on some lines,
+  // which is what reads as "unsynced in parts". Move each line to the real vocal onset near its stamp when the
+  // vocal envelope shows a clear entry; never past the previous line, never more than 0.45 s.
+  let snapped = 0
+  if (vocal && lyr.kind !== 'word') {
+    const step = 1 / fps
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i]
+      const prevEnd = i ? lines[i - 1].end : 0
+      const lo = Math.max(prevEnd + 0.05, l.start - 0.45)
+      const hi = l.start + 0.45
+      let floor = 1
+      for (let t = lo - 0.25; t <= l.start; t += step) floor = Math.min(floor, vAt(t))
+      const thresh = Math.max(0.22, floor + 0.16)
+      let best = null
+      for (let t = lo; t <= hi; t += step) {
+        const rising = vAt(t) >= thresh && vAt(t - step * 3) < thresh
+        const sustained = vAt(t + 0.15) >= thresh * 0.9 && vAt(t + 0.3) >= thresh * 0.8
+        if (rising && sustained && (best == null || Math.abs(t - l.start) < Math.abs(best - l.start))) best = t
+      }
+      if (best == null) continue
+      const shift = Math.round((best - 0.03 - l.start) * 1000) / 1000 // land the highlight a hair before the voice
+      if (Math.abs(shift) < 0.08) continue
+      l.start += shift
+      l.end = Math.max(l.end + shift, l.start + 0.3)
+      for (const w of l.words) {
+        w.start += shift
+        w.end += shift
+      }
+      // the next line must not start before this one ends
+      if (lines[i + 1] && l.end > lines[i + 1].start - 0.02) l.end = lines[i + 1].start - 0.02
+      snapped++
+    }
+  }
+
   // interludes (instrumental gaps) shown as breathing dots
   const interludes = []
   if (lines[0] && lines[0].start > 6) interludes.push({ start: 0.5, end: lines[0].start - 0.15, before: 0 })
@@ -135,7 +170,7 @@ export function buildTimeline(lyr, { duration = 0, analysis = null } = {}) {
     const gap = lines[i + 1].start - lines[i].end
     if (gap > 5) interludes.push({ start: lines[i].end + 0.4, end: lines[i + 1].start - 0.15, before: i + 1 })
   }
-  return { kind: lyr.kind, lines, interludes, offset, source: lyr.source }
+  return { kind: lyr.kind, lines, interludes, offset, snapped, source: lyr.source }
 }
 
 // binary search helpers
