@@ -66,6 +66,9 @@ linux:
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false
+# castLabs Electron (Widevine DRM for Spotify's in-app player): packaging downloads their builds
+electronDownload:
+  mirror: https://github.com/castlabs/electron-releases/releases/download/v
 publish:
   provider: generic
   url: https://example.com/auto-updates

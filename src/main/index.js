@@ -7,7 +7,8 @@ import {
   desktopCapturer,
   dialog,
   protocol,
-  net
+  net,
+  components
 } from 'electron'
 import { join, extname, basename, resolve as resolvePath } from 'path'
 import { pathToFileURL } from 'url'
@@ -360,6 +361,11 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // castLabs Electron (Widevine): the DRM module must be ready before Spotify's in-app player can play.
+  // `components` only exists in the castLabs build; plain Electron skips this.
+  if (components?.whenReady) {
+    await components.whenReady().catch((err) => console.warn('[widevine] not available', err?.message || err))
+  }
   app.setName(APP_NAME)
   electronApp.setAppUserModelId('com.kineta.app')
   await ensureDirs()

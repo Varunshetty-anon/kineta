@@ -10,6 +10,26 @@ import { runSetup } from './setup.js'
 const $ = (s, r = document) => r.querySelector(s)
 
 // ---------------------------------------------------------------- first-run / signed-out window
+// Spotify connected before in-app playback existed: ask once, one click, to grant the new permission
+export async function promptSpotifyUpgrade(app) {
+  const { needsReconnect } = await import('../sources/spotify.js')
+  if (!(await needsReconnect()) || document.querySelector('.sp-upgrade')) return
+  const el = document.createElement('div')
+  el.className = 'cloud-panel sp-upgrade'
+  el.innerHTML = `
+    <div class="cp-head">${icon('music', 18)}<span>Play Spotify inside Kineta</span><button class="icon-btn sm cp-x">${icon('close', 14)}</button></div>
+    <p class="cp-note">Reconnect Spotify once so your songs play right here, perfectly in sync with the show.</p>
+    <div class="cp-actions"><button class="pill-btn sp-up-go">Reconnect Spotify</button></div>`
+  document.body.appendChild(el)
+  el.querySelector('.cp-x').onclick = () => el.remove()
+  el.querySelector('.sp-up-go').onclick = async () => {
+    el.querySelector('.cp-note').textContent = 'Approve Kineta in the Spotify window…'
+    const res = await connectSpotifyPkce(null, { lib: app.lib, taste: app.taste })
+    el.remove()
+    app.toast(res?.ok ? 'Spotify reconnected · songs now play in Kineta' : res?.error || 'Spotify did not reconnect')
+  }
+}
+
 export function showOnboarding(app, step = 'signin') {
   if (document.querySelector('.onboard')) return
   const el = document.createElement('div')
@@ -161,6 +181,7 @@ export function spotifyShelves(app) {
   const card = (t) => `<div class="card sp-card" data-sp="${escapeHtml(t.sid)}">
       <div class="card-art">${t.cover ? `<img loading="lazy" src="${escapeHtml(t.cover)}" alt="">` : `<div class="art-fallback">${icon('music', 28)}</div>`}
         <button class="card-play" data-sp-play="${escapeHtml(t.sid)}" title="Play with the show">${icon('play', 18)}</button>
+        ${app.spReady?.has(t.sid) ? `<span class="badge sp-ready" title="Show ready">${icon('spark', 12)}</span>` : ''}
       </div>
       <div class="card-title">${escapeHtml(t.title)}</div>
       <div class="card-sub">${escapeHtml(t.because ? `Because you like ${t.because}` : t.artist)}</div>
@@ -175,6 +196,14 @@ export async function playSpotifyTrack(app, sid) {
   const L = app.spLib || {}
   const t = [...(L.top || []), ...(L.liked || []), ...(L.related || [])].find((x) => x.sid === sid)
   if (!t) return
+  // 1st choice: play INSIDE Kineta (Spotify's in-app player). Fallback: remote-control the user's Spotify app.
+  const { playInKineta } = await import('../sources/spotifyPlayer.js')
+  const inApp = await playInKineta(t.uri).catch(() => ({ ok: false }))
+  if (inApp.ok) {
+    app.toast(`Playing in Kineta · ${t.title}`)
+    setTimeout(() => app.startLive?.(), 600)
+    return
+  }
   const res = await playOnSpotify(t)
   app.toast(res.mode === 'remote' ? `Playing in Spotify · ${t.title}` : res.premium === false ? 'Spotify Free: press play in Spotify, Kineta follows with the show' : 'Opened in Spotify · press play there')
   setTimeout(() => app.startLive?.(), res.mode === 'remote' ? 1200 : 2500)

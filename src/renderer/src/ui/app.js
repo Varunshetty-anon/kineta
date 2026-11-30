@@ -1169,11 +1169,61 @@ export class App {
     }
     // one identity per song whichever source reports it (Spotify API vs OS media info used to flip-flop)
     const songKey = (title, artist) => `${normTitle(title)}::${normTitle(String(artist || '').split(/[;,&]/)[0])}`
-    const applyTrack = async ({ title, artist, album = '', duration = 0, cover = '' }) => {
+    // learning: while a streamed song plays, keep its energy per moment + tempo (numbers only) for its next show
+    let learn = null
+    const flushLearn = async () => {
+      const L = learn
+      learn = null
+      if (!L || !L.samples.length || !L.duration) return
+      const covered = (L.samples[L.samples.length - 1].t - L.samples[0].t) / L.duration
+      if (covered < 0.7) return
+      const bpms = L.bpms.sort((a, b) => a - b)
+      const { learnStream } = await import('../core/streamPrep.js')
+      await learnStream(L.sid, L.samples, bpms[Math.floor(bpms.length / 2)] || null, L.firstKick)
+    }
+    clearInterval(this.learnTimer)
+    this.learnTimer = setInterval(() => {
+      if (this.mode !== 'live' || !learn || np.status !== 'Playing') return
+      const f = this.show.realtime?.out || {}
+      const t = liveProg.clock()
+      learn.samples.push({ t, e: f.energy || f.rms || 0 })
+      if (t > 20 && f.bpm) learn.bpms.push(f.bpm)
+      if (learn.firstKick == null && f.kickOnset && t > 2) learn.firstKick = t
+    }, 250)
+    const applyTrack = async ({ title, artist, album = '', duration = 0, cover = '', sid = null, uri = '' }) => {
       const key = songKey(title, artist)
       if (key === lastKey || !title) return
       lastKey = key
       const my = ++gen
+      flushLearn().catch(() => {})
+      liveProg.stream = false
+      liveProg.director = director
+      if (sid) {
+        // a Spotify song: build (or load the cached) designed show for it and run it on the song's timeline
+        learn = { sid, samples: [], bpms: [], firstKick: null, duration }
+        import('../core/streamPrep.js')
+          .then(({ prepareStreamProgram }) => prepareStreamProgram({ sid, uri, title, artist, album, cover, durationMs: duration * 1000 }))
+          .then((prog) => {
+            if (my !== gen || !prog) return
+            Object.assign(liveProg, {
+              track: prog.track,
+              director: prog.director,
+              analysis: prog.analysis,
+              timeline: prog.timeline,
+              palette: prog.palette,
+              coverImg: prog.coverImg,
+              coverSrc: prog.coverSrc,
+              style: prog.style,
+              brief: prog.brief,
+              stream: true
+            })
+            this.show.coverKey = null
+            this.show.setLive(liveProg)
+            this.setNowPlaying({ ...prog.track, coverSrc: prog.coverSrc }, null)
+          })
+          .catch((e) => console.warn('[stream] program', e?.message || e))
+        return
+      }
       const track = { id: `np-${hashString(key)}`, title, artist: artist || '', album, primaryArtist: (artist || '').split(/[;,&]/)[0].trim() }
       liveProg.track = track
       liveProg.timeline = null // never show the previous song's lyrics over a new song
@@ -1222,16 +1272,25 @@ export class App {
     const sp = await import('../sources/spotify.js')
     clearInterval(this.spPoll)
     if ((await sp.getSpotifyPkceStatus().catch(() => null))?.connected) {
+      const spp = await import('../sources/spotifyPlayer.js')
       const poll = async () => {
         if (this.mode !== 'live') return clearInterval(this.spPoll)
+        // playing inside Kineta: read the in-app player directly (exact, no network)
+        const inApp = spp.playerPosition()
+        if (inApp && !inApp.paused) {
+          spotifyAt = Date.now()
+          setPosition(inApp.posMs / 1000, Date.now(), true, inApp.durMs / 1000)
+          applyTrack({ title: inApp.track.title, artist: inApp.track.artist, album: inApp.track.album, duration: inApp.durMs / 1000, cover: inApp.track.cover, sid: inApp.track.id, uri: `spotify:track:${inApp.track.id}` })
+          return
+        }
         const c = await sp.currentlyPlaying().catch(() => null)
         if (!c) return
         spotifyAt = Date.now()
         setPosition(c.progressMs / 1000, c.at, c.isPlaying, c.durationMs / 1000)
-        applyTrack({ title: c.title, artist: c.artist, album: c.album, duration: c.durationMs / 1000, cover: c.cover })
+        applyTrack({ title: c.title, artist: c.artist, album: c.album, duration: c.durationMs / 1000, cover: c.cover, sid: c.id, uri: c.uri })
       }
       poll()
-      this.spPoll = setInterval(poll, 1500)
+      this.spPoll = setInterval(poll, 700)
     }
     if (K?.startNowPlaying) {
       await K.startNowPlaying()
@@ -1247,6 +1306,7 @@ export class App {
   }
 
   stopLive() {
+    clearInterval(this.learnTimer)
     this.engine.stopLive()
     this.npOff?.()
     clearInterval(this.spPoll)

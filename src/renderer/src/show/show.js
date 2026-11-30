@@ -265,6 +265,36 @@ export class Show {
   }
 
   // ------------------------------------------------------------- per frame
+  // pre-built director (library songs AND streamed songs): look + every accent at song time t
+  _sampleDirector(prog, t, accents) {
+    let palette
+    const s = prog.director.sample(t)
+    const look = s.look
+    this._riser = s.riser || 0
+    this._dropImpact = s.dropImpact || 0
+    this._secProgress = s.secProgress ?? 0.5
+    if (look.palShift) palette = rotPal(prog.palette.show, look.palShift)
+    const D = prog.director
+    accents.duo = D.accent(D.accents.duo, t).v > 0.02 ? 1 : 0
+    const lk = D.accent(D.accents.leak, t)
+    accents.leak = lk.v
+    accents.leakA = lk.e?.a || 0
+    accents.invert = D.accent(D.accents.invert, t).v > 0.05 ? 1 : 0
+    accents.slice = D.accent(D.accents.slice, t).v
+    accents.flash = D.accent(D.accents.flash, t).v
+    const rg = D.accent(D.accents.ring, t)
+    accents.ring = rg.v
+    accents.ringT = rg.x ?? 0
+    accents.impact = D.accent(D.accents.impact, t).v > 0.01 ? 1 : 0
+    const sh = D.accent(D.accents.shutter, t)
+    accents.shutter = sh.v > 0 ? Math.sin(Math.PI * clamp(sh.x ?? 0)) : 0
+    const bl = D.accent(D.accents.blocks, t)
+    accents.blocks = bl.v > 0 ? 1 - (bl.x ?? 1) : 0
+    accents.burst = D.accent(D.accents.burst, t).v
+    this.curSection = s.cue.type
+    return { look, palette }
+  }
+
   frame(now) {
     const eng = this.engine
     const U = this.U
@@ -277,7 +307,18 @@ export class Show {
     let accents = { duo: 0, leak: 0, leakA: 0, invert: 0, slice: 0, flash: 0, ring: 0, ringT: 0, impact: 0, shutter: 0, blocks: 0, burst: 0 }
     let prog
 
-    if (this.mode === 'live') {
+    if (this.mode === 'live' && this.live?.stream && this.live?.director) {
+      // streamed song (Spotify): the designed show runs on the song's own timeline; beats/energy come live
+      const f = this.realtime.update()
+      prog = this.live
+      feats = f
+      beat = { phase: f.beatPhase, i: f.beatN, len: 60 / f.bpm, since: (f.beatPhase * 60) / f.bpm }
+      t = prog.clock ? prog.clock() : 0
+      duration = prog.duration || 0
+      const r = this._sampleDirector(prog, t, accents)
+      look = r.look
+      palette = r.palette || prog.palette?.show
+    } else if (this.mode === 'live') {
       const f = this.realtime.update()
       prog = this.live
       const res = prog?.director?.sample(f) || null
@@ -303,30 +344,9 @@ export class Show {
       if (A) {
         feats = envAt(A.envelopes, t)
         beat = beatAt(A.beats, t)
-        const s = prog.director.sample(t)
-        look = s.look
-        this._riser = s.riser || 0
-        this._dropImpact = s.dropImpact || 0
-        this._secProgress = s.secProgress ?? 0.5
-        if (look.palShift) palette = rotPal(prog.palette.show, look.palShift)
-        const D = prog.director
-        accents.duo = D.accent(D.accents.duo, t).v > 0.02 ? 1 : 0
-        const lk = D.accent(D.accents.leak, t)
-        accents.leak = lk.v
-        accents.leakA = lk.e?.a || 0
-        accents.invert = D.accent(D.accents.invert, t).v > 0.05 ? 1 : 0
-        accents.slice = D.accent(D.accents.slice, t).v
-        accents.flash = D.accent(D.accents.flash, t).v
-        const rg = D.accent(D.accents.ring, t)
-        accents.ring = rg.v
-        accents.ringT = rg.x ?? 0
-        accents.impact = D.accent(D.accents.impact, t).v > 0.01 ? 1 : 0
-        const sh = D.accent(D.accents.shutter, t)
-        accents.shutter = sh.v > 0 ? Math.sin(Math.PI * clamp(sh.x ?? 0)) : 0
-        const bl = D.accent(D.accents.blocks, t)
-        accents.blocks = bl.v > 0 ? 1 - (bl.x ?? 1) : 0
-        accents.burst = D.accent(D.accents.burst, t).v
-        this.curSection = s.cue.type
+        const r = this._sampleDirector(prog, t, accents)
+        look = r.look
+        palette = r.palette
       } else {
         const f = this.realtime.update()
         feats = f

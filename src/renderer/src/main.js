@@ -59,7 +59,17 @@ async function boot() {
   }
   // one account = cloud sync + AI engine; signed out -> the onboarding window (email + password, then Spotify)
   bus.on('cloud:status', ({ status }) => {
-    if (status === 'ready') groq.useCloud(cloud).catch(() => {})
+    if (status === 'ready') {
+      groq.useCloud(cloud).catch(() => {})
+      // keep ahead of the listener: Spotify taste sync + designed shows for their favourites, in the background
+      if (!app.factory) {
+        import('./core/showFactory.js').then(({ ShowFactory }) => {
+          app.factory = new ShowFactory(app)
+          setTimeout(() => app.factory.start().catch(() => {}), 8000)
+        })
+      }
+      import('./ui/account.js').then((m) => setTimeout(() => m.promptSpotifyUpgrade(app), 2500)).catch(() => {})
+    }
     if (status === 'signed-out') app.showOnboarding?.()
   })
   cloud.init().catch((e) => console.warn('[boot] cloud', e))

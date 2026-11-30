@@ -30,7 +30,7 @@
   "devDependencies": {
     "@electron-toolkit/eslint-config": "^2.1.0",
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
-    "electron": "^39.2.6",
+    "electron": "github:castlabs/electron-releases#v39.8.10+wvcus",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",

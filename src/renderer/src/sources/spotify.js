@@ -402,6 +402,7 @@ export async function connectSpotifyPkce(clientId, { lib, taste }) {
     clientId: cid,
     accessToken: auth.access_token,
     refreshToken: auth.refresh_token || '',
+    scope: auth.scope || '',
     expiresAt: Date.now() + (auth.expires_in || 3600) * 1000,
     updatedAt: Date.now(),
     lastCount: 0
@@ -533,4 +534,13 @@ export async function currentlyPlaying() {
     isPlaying: !!d.is_playing,
     at: (t0 + t1) / 2
   }
+}
+
+export const spotifyAccessToken = () => spotifyToken()
+
+// connections made before Kineta asked for in-app playback lack the 'streaming' permission -> one-click reconnect
+export async function needsReconnect() {
+  const rec = await db.get('kv', PKCE_KV_KEY).catch(() => null)
+  if (!rec?.accessToken && !rec?.refreshToken) return false
+  return !/(^|\s)streaming(\s|$)/.test(rec.scope || '')
 }
