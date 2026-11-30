@@ -1,0 +1,7 @@
+import { OfflineAnalyzer } from './src/renderer/src/audio/OfflineAnalyzer.js';
+import fs from 'fs';
+
+// Since we are in node, OfflineAudioContext and File are not available natively in the same way.
+// Let's just create a dummy object to mimic OfflineAnalyzer if possible.
+// Wait, testing OfflineAnalyzer in Node is hard because of window.OfflineAudioContext.
+// Let's just write an HTML file that imports OfflineAnalyzer and prints the timeline.

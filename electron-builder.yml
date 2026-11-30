@@ -1,0 +1,67 @@
+appId: com.kineta.app
+productName: Kineta
+directories:
+  buildResources: build
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!_legacy_v1/**'
+  - '!public/**'
+  - '!tools/**'
+  - '!supabase/**'
+asarUnpack:
+  - resources/**
+win:
+  executableName: Kineta
+  icon: build/icon.ico
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: Kineta-Setup-${version}.${ext}
+  shortcutName: ${productName}
+  uninstallDisplayName: ${productName}
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+mac:
+  icon: build/icon.icns
+  category: public.app-category.music
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  # no Apple Developer ID yet: builds are ad-hoc signed in CI; set true + identity when notarising
+  hardenedRuntime: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  darkModeSupport: true
+  extendInfo:
+    - NSMicrophoneUsageDescription: Kineta listens to system audio in Live mode to drive the show.
+    - NSAudioCaptureUsageDescription: Kineta captures system audio in Live mode to drive the show.
+    - NSScreenCaptureUsageDescription: macOS routes system audio for Live mode through screen capture; Kineta never records your screen.
+    - NSAppleEventsUsageDescription: Kineta reads the song playing in Spotify or Apple Music to show synced lyrics.
+    - NSDocumentsFolderUsageDescription: Kineta scans folders you choose for your own music files.
+    - NSDownloadsFolderUsageDescription: Kineta scans folders you choose for your own music files.
+  notarize: false
+dmg:
+  artifactName: Kineta-${version}-${arch}.${ext}
+  writeUpdateInfo: false
+linux:
+  target:
+    - AppImage
+    - snap
+    - deb
+  maintainer: electronjs.org
+  category: Utility
+appImage:
+  artifactName: ${name}-${version}.${ext}
+npmRebuild: false
+publish:
+  provider: generic
+  url: https://example.com/auto-updates

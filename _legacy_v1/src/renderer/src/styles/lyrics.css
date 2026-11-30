@@ -1,0 +1,442 @@
+/* PULSE v5 — Optical Canvas-Blended Editorial Typography Stage & 16 Kinetic Styles */
+
+.lyric-layer {
+  position: absolute;
+  inset: 0;
+  padding: 12vh 9vw;
+  pointer-events: none;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  /* Zero transform/perspective on container so mix-blend-mode blends directly with #show-canvas */
+  --lyric-c1: #cbd5e1;
+  --lyric-c2: #94a3b8;
+  --lyric-c3: #ffffff;
+  --lyric-c4: #08080c;
+  --beat-pulse: 0;
+  --cam-tx: 0px;
+  --cam-ty: 0px;
+}
+
+.lyric-line {
+  grid-area: 1 / 1;
+  position: relative;
+  width: min(82vw, 1060px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  transform: translate3d(var(--cam-tx), var(--cam-ty), 0) scale(1);
+  transition:
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.38s ease,
+    filter 0.38s ease;
+  will-change: transform, opacity, filter;
+  transform-origin: center center;
+}
+
+/* Spicy-Lyrics Fluid 3-Line Context Stack */
+.lyric-line.is-prev {
+  opacity: 0.16;
+  filter: blur(2.4px);
+  transform: translate3d(var(--cam-tx), calc(var(--cam-ty) - 115%), 0) scale(0.86);
+  pointer-events: none;
+}
+
+.lyric-line.is-active {
+  opacity: 1;
+  filter: blur(0px);
+  transform: translate3d(var(--cam-tx), var(--cam-ty), 0) scale(1);
+}
+
+.lyric-line.is-next {
+  opacity: 0.2;
+  filter: blur(1.8px);
+  transform: translate3d(var(--cam-tx), calc(var(--cam-ty) + 115%), 0) scale(0.89);
+  pointer-events: none;
+}
+
+.lyric-line.is-fading {
+  opacity: 0 !important;
+  filter: blur(8px) !important;
+  transform: translate3d(var(--cam-tx), calc(var(--cam-ty) - 145%), 0) scale(0.82) !important;
+  transition:
+    transform 0.3s ease,
+    opacity 0.28s ease,
+    filter 0.28s ease;
+}
+
+.lyric-prebuild {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.lyric-words-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  max-width: 100%;
+  gap: 0.22em 0.34em;
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  font-size: clamp(2.15rem, 4.35vw, 4.35rem);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.lyric-word {
+  display: inline-block;
+  position: relative;
+  white-space: nowrap;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.16s ease,
+    opacity 0.14s ease,
+    color 0.1s ease;
+  will-change: transform, filter;
+}
+
+/* Smooth 60fps Left-to-Right Syllable Illumination — Spicy-Lyrics Progressive Sweep */
+.lyric-word.word-active {
+  background-image: linear-gradient(
+    90deg,
+    #ffffff 0%,
+    #ffffff max(0%, calc(var(--word-fill, 50%) - 6%)),
+    rgba(255, 255, 255, 0.3) calc(var(--word-fill, 50%) + 18%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  transform: translate3d(0, var(--word-lift, -3px), 0);
+  filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.58))
+    drop-shadow(0 0 18px rgba(255, 255, 255, 0.28));
+}
+
+.lyric-word.word-active.word-sustained {
+  filter: drop-shadow(0 6px 22px rgba(0, 0, 0, 0.6))
+    drop-shadow(0 0 24px var(--lyric-c1));
+}
+
+.lyric-word.word-sung {
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  transform: translate3d(0, 0, 0);
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.62));
+}
+
+.lyric-word.is-emphasis.word-emphasis-hit {
+  transform: translate3d(0, -5px, 0);
+  animation: emphasis-lift 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes emphasis-lift {
+  0% {
+    transform: translate3d(0, -10px, 0);
+    filter: brightness(1.45) drop-shadow(0 0 22px rgba(255, 255, 255, 0.45));
+  }
+  100% {
+    transform: translate3d(0, -4px, 0);
+    filter: brightness(1) drop-shadow(0 6px 18px rgba(0, 0, 0, 0.6));
+  }
+}
+
+/* =========================================================
+   AESTHETIC WORLD OPTICAL BLEND & EDITORIAL FONT PAIRING
+   ========================================================= */
+
+/* Monolith & Noir Chrome: True Optical Exclusion against #show-canvas */
+.theme-MONOLITH_EXCLUSION,
+.theme-CHROME_BOLD {
+  mix-blend-mode: exclusion;
+}
+.theme-MONOLITH_EXCLUSION .lyric-words-row,
+.theme-CHROME_BOLD .lyric-words-row {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Gawx Art Ink Graphic Pop: Crisp offset graphic print legibility */
+.theme-GAWX_INK .lyric-words-row {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.theme-GAWX_INK .lyric-word.word-sung {
+  filter: drop-shadow(4px 4px 0 #050507) drop-shadow(0 12px 26px rgba(0, 0, 0, 0.55));
+}
+.theme-GAWX_INK .lyric-word.is-emphasis.word-emphasis-hit {
+  color: var(--lyric-c1);
+  -webkit-text-fill-color: var(--lyric-c1);
+  filter: drop-shadow(4px 4px 0 #050507) drop-shadow(0 0 18px var(--lyric-c1));
+}
+
+/* Shonen Anime AMV Editorial Edit */
+.theme-ANIME_WHIP .lyric-words-row {
+  font-family: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.005em;
+}
+.theme-ANIME_WHIP .lyric-word.is-emphasis {
+  font-style: italic;
+}
+.theme-ANIME_WHIP .lyric-word.word-sung {
+  filter: drop-shadow(0 0 14px var(--lyric-c1)) drop-shadow(3px 3px 0 rgba(0, 0, 0, 0.85));
+}
+
+/* 35mm Cinema Editorial: Sans + Instrument Serif Italic Emphasis Contrast */
+.theme-CINEMA_EDITORIAL .lyric-words-row,
+.theme-EDITORIAL_PUNCH .lyric-words-row {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+  font-weight: 700;
+}
+.theme-CINEMA_EDITORIAL .lyric-word.is-emphasis,
+.theme-HANDWRITTEN_WARM .lyric-word.is-emphasis {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.14em;
+  letter-spacing: 0.01em;
+}
+.theme-CINEMA_EDITORIAL .lyric-word.word-sung {
+  filter: drop-shadow(0 6px 26px rgba(0, 0, 0, 0.78)) drop-shadow(0 0 18px var(--lyric-c1));
+}
+
+/* Cyber HUD */
+.theme-CYBER_HUD .lyric-words-row {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: clamp(1.85rem, 3.6vw, 3.55rem);
+  letter-spacing: 0.02em;
+}
+.theme-CYBER_HUD .lyric-word.word-sung {
+  filter: drop-shadow(-2px 0 var(--lyric-c2)) drop-shadow(2px 0 var(--lyric-c1));
+}
+
+/* Exit Animations */
+.lyric-line.lyric-exit {
+  animation: lyric-clean-exit 0.24s ease-in forwards;
+}
+
+.lyric-line.lyric-drop-blast {
+  animation: lyric-drop-shatter 0.28s cubic-bezier(0.55, 0.055, 0.675, 0.19) forwards;
+}
+
+@keyframes lyric-clean-exit {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(var(--cam-tx), var(--cam-ty), 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translate3d(var(--cam-tx), calc(var(--cam-ty) - 10px), 0) scale(0.96);
+  }
+}
+
+@keyframes lyric-drop-shatter {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(var(--cam-tx), var(--cam-ty), 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(18px);
+    transform: translate3d(var(--cam-tx), var(--cam-ty), 0) scale(1.65);
+  }
+}
+
+/* =========================================================
+   16 REFINED KINETIC TYPOGRAPHY STYLES (SETTLE CLEANLY AT 1.0)
+   ========================================================= */
+
+.style-PUNCH_IN.lyric-enter .lyric-words-row {
+  animation: anim-punch-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes anim-punch-in {
+  0% { opacity: 0; transform: scale(1.24); filter: blur(8px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+.style-GLITCH_TYPE.lyric-enter .lyric-words-row {
+  animation: anim-glitch-in 0.26s steps(4, end) forwards;
+}
+@keyframes anim-glitch-in {
+  0% { opacity: 0; transform: translate(-14px, 2px) skewX(10deg); }
+  50% { opacity: 1; transform: translate(6px, -2px) skewX(-6deg); }
+  100% { opacity: 1; transform: translate(0, 0) skewX(0); }
+}
+
+.style-METALLIC_CHROME .lyric-word.word-sung {
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 48%, #64748b 56%, #ffffff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.style-METALLIC_CHROME.lyric-enter .lyric-words-row {
+  animation: anim-chrome-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes anim-chrome-in {
+  0% { opacity: 0; transform: translateY(18px) scaleY(0.7); }
+  100% { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+.style-UPSIDE_DOWN_DROP.lyric-enter .lyric-words-row {
+  animation: anim-upside-drop 0.32s cubic-bezier(0.18, 1.15, 0.32, 1) forwards;
+}
+@keyframes anim-upside-drop {
+  0% { opacity: 0; transform: translateY(-28px) rotate(4deg); filter: blur(4px); }
+  100% { opacity: 1; transform: translateY(0) rotate(0deg); filter: blur(0); }
+}
+
+.style-LIQUID_MORPH.lyric-enter .lyric-words-row {
+  animation: anim-liquid-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes anim-liquid-in {
+  0% { opacity: 0; transform: scaleX(1.16) scaleY(0.84); filter: blur(10px); }
+  100% { opacity: 1; transform: scaleX(1) scaleY(1); filter: blur(0px); }
+}
+
+.style-SHATTER_EXIT.lyric-enter .lyric-word {
+  animation: anim-shatter-word 0.28s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--word-index) * 28ms);
+}
+@keyframes anim-shatter-word {
+  0% { opacity: 0; transform: translateY(18px); filter: blur(5px); }
+  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+.style-NEON_FLICKER.lyric-enter .lyric-words-row {
+  animation: anim-neon-flicker 0.3s linear forwards;
+}
+@keyframes anim-neon-flicker {
+  0%, 28% { opacity: 0.35; }
+  14%, 100% { opacity: 1; }
+}
+
+.style-WAVE_RIPPLE.lyric-enter .lyric-word {
+  animation: anim-wave-word 0.36s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--word-index) * 34ms);
+}
+@keyframes anim-wave-word {
+  0% { opacity: 0; transform: translateY(16px); }
+  65% { opacity: 1; transform: translateY(-3px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.style-BOUNCE_FUNKY.lyric-enter .lyric-word {
+  animation: anim-bounce-word 0.32s cubic-bezier(0.34, 1.4, 0.64, 1) backwards;
+  animation-delay: calc(var(--word-index) * 30ms);
+}
+@keyframes anim-bounce-word {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+.style-TYPEWRITER_GLITCH .lyric-words-row {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: clamp(1.85rem, 3.6vw, 3.55rem);
+}
+.style-TYPEWRITER_GLITCH.lyric-enter .lyric-word {
+  animation: anim-type-step 0.14s steps(2, end) backwards;
+  animation-delay: calc(var(--word-index) * 38ms);
+}
+@keyframes anim-type-step {
+  0% { opacity: 0; transform: translateX(-5px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+.lyric-echo-ghost {
+  position: absolute;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  font-size: clamp(2rem, 4.1vw, 4.1rem);
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  color: transparent;
+  -webkit-text-stroke: 1px var(--lyric-c1);
+  pointer-events: none;
+}
+.style-SPLIT_SCREEN_ECHO.lyric-enter .lyric-echo-top {
+  animation: anim-echo-top 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.style-SPLIT_SCREEN_ECHO.lyric-enter .lyric-echo-bottom {
+  -webkit-text-stroke-color: var(--lyric-c2);
+  animation: anim-echo-bottom 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes anim-echo-top {
+  0% { opacity: 0; transform: translateY(0); }
+  100% { opacity: 0.16; transform: translateY(-48px); }
+}
+@keyframes anim-echo-bottom {
+  0% { opacity: 0; transform: translateY(0); }
+  100% { opacity: 0.16; transform: translateY(48px); }
+}
+
+.style-HANDWRITTEN_SCRAWL .lyric-words-row {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-size: clamp(2.6rem, 5.2vw, 5.2rem);
+  font-weight: 400;
+  letter-spacing: 0.005em;
+}
+.style-HANDWRITTEN_SCRAWL.lyric-enter .lyric-words-row {
+  animation: anim-handwritten 0.38s ease-out forwards;
+}
+@keyframes anim-handwritten {
+  0% { opacity: 0; transform: translateY(10px); filter: blur(4px); }
+  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
+}
+
+.style-3D_FLIP_ROTATE.lyric-enter .lyric-words-row {
+  animation: anim-3d-flip 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes anim-3d-flip {
+  0% { opacity: 0; transform: translateY(14px) scaleY(0.5); filter: blur(4px); }
+  100% { opacity: 1; transform: translateY(0) scaleY(1); filter: blur(0); }
+}
+
+.style-ZOOM_SMASH.lyric-enter .lyric-words-row {
+  animation: anim-zoom-smash 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes anim-zoom-smash {
+  0% { opacity: 0; transform: scale(1.38); filter: blur(10px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+.style-SCRAMBLE_DECODE .lyric-words-row {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: clamp(1.85rem, 3.6vw, 3.55rem);
+  letter-spacing: 0.02em;
+}
+.style-SCRAMBLE_DECODE.lyric-enter .lyric-words-row {
+  animation: anim-scramble-in 0.2s ease-out forwards;
+}
+@keyframes anim-scramble-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+.style-OUTLINE_PULSE .lyric-word {
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.55);
+}
+.style-OUTLINE_PULSE .lyric-word.word-sung {
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
+  -webkit-text-stroke: 0px transparent;
+}
+.style-OUTLINE_PULSE.lyric-enter .lyric-words-row {
+  animation: anim-outline-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes anim-outline-in {
+  0% { opacity: 0; transform: translateY(10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}

@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Kineta</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:;"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <link href="./src/styles/index.css" type="text/css" rel="stylesheet" />
+    <link href="./src/styles/lyrics.css" type="text/css" rel="stylesheet" />
+  </head>
+
+  <body>
+    <div id="dashboard" class="sp-shell layout-list">
+      <!-- Top Bar: Logo Mark ONLY (zero brand name text), Search, Layout Switcher & Standalone DJ Show Launch -->
+      <header class="sp-topbar">
+        <button id="btn-brand-home" class="brand-logo-btn" title="Home">
+          <svg class="brand-emblem" width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="4" y="4" width="24" height="24" rx="7" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.35" />
+            <path d="M16 7.5L23.5 16L16 24.5L8.5 16L16 7.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+            <circle cx="16" cy="16" r="2.75" fill="currentColor" />
+            <path d="M11 16H6.5M25.5 16H21" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+
+        <div class="sp-search-wrap">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            type="text"
+            id="discovery-search-input"
+            class="sp-search-input"
+            placeholder="Search tracks or artists..."
+          />
+          <button id="btn-discovery-search" class="sp-icon-btn hidden-mobile" title="Search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+
+        <div class="sp-top-actions">
+          <!-- Multi-Layout Switcher: List | Gallery Grid | Split Focus -->
+          <div class="layout-switcher" role="group" aria-label="Layout">
+            <button id="btn-layout-list" class="layout-btn active" data-layout="list" title="List">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+            </button>
+            <button id="btn-layout-grid" class="layout-btn" data-layout="grid" title="Grid">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            </button>
+            <button id="btn-layout-split" class="layout-btn" data-layout="split" title="Focus Split">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="11" y1="4" x2="11" y2="20"/></svg>
+            </button>
+          </div>
+
+          <!-- Standalone Fullscreen DJ Show Mode -->
+          <button id="btn-dj-show" class="sp-btn sp-btn-dj-launch" title="Launch Fullscreen AI DJ Show">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="8" cy="12" r="4" />
+              <circle cx="16" cy="12" r="4" />
+              <path d="M12 12h0.01" />
+            </svg>
+            <span>DJ Show</span>
+          </button>
+
+          <button id="btn-discover-more" class="sp-icon-pill" title="Load more tracks">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <label class="sp-icon-pill" title="Upload audio">
+            <input type="file" id="file-input-header" accept="audio/*" multiple hidden />
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </label>
+          <button id="btn-live-mode" class="sp-icon-pill sp-btn-live" title="Live audio">
+            <span class="live-dot"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Responsive Multi-Layout Workspace -->
+      <div class="sp-workspace">
+        <!-- Minimal Left Sidebar -->
+        <aside class="sp-sidebar">
+          <nav class="sp-nav-card">
+            <button class="sp-nav-item active" data-view="ALL">
+              <span class="nav-label">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                Library
+              </span>
+              <span class="sp-nav-count" id="nav-count-all">0</span>
+            </button>
+            <button class="sp-nav-item" data-view="PARTY_READY">
+              <span class="nav-label">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Ready
+              </span>
+              <span class="sp-nav-count sp-ready-count" id="nav-count-ready">0</span>
+            </button>
+            <button class="sp-nav-item" data-view="LIKED">
+              <span class="nav-label">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/></svg>
+                Liked
+              </span>
+              <span class="sp-nav-count" id="nav-count-liked">0</span>
+            </button>
+            <button class="sp-nav-item" data-view="LOCAL">
+              <span class="nav-label">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                Local
+              </span>
+              <span class="sp-nav-count" id="nav-count-local">0</span>
+            </button>
+          </nav>
+
+          <div class="sp-nav-card sp-genres-card">
+            <div id="genre-pills" class="sp-genre-list">
+              <button class="genre-pill active" data-genre="ALL">All</button>
+              <button class="genre-pill" data-genre="ELECTRONIC">Electronic</button>
+              <button class="genre-pill" data-genre="HIP_HOP">Hip-Hop</button>
+              <button class="genre-pill" data-genre="POP">Pop</button>
+              <button class="genre-pill" data-genre="ROCK">Rock</button>
+              <button class="genre-pill" data-genre="ROMANTIC">Velvet</button>
+              <button class="genre-pill" data-genre="ACOUSTIC">Acoustic</button>
+            </div>
+          </div>
+
+          <!-- Ultra-Minimal Progress & Learned Brain Telemetry -->
+          <div class="sp-engine-card">
+            <div class="sp-engine-top">
+              <span class="sp-engine-title" id="engine-active-task">Ready</span>
+              <span class="sp-engine-stat" id="engine-ready-stat">0 / 0</span>
+            </div>
+            <div class="sp-progress-bar">
+              <div class="sp-progress-fill" id="engine-global-progress" style="width: 0%"></div>
+            </div>
+            <div class="sp-brain-stat" id="engine-brain-stat">Adaptive · 0</div>
+          </div>
+        </aside>
+
+        <!-- Main Stage + Focus Split Showcase -->
+        <div class="sp-stage-area">
+          <!-- Split Focus Panel (visible cleanly in layout-split) -->
+          <section class="sp-split-stage" id="split-stage">
+            <div class="split-art-wrap">
+              <img id="split-cover" class="split-cover hidden" alt="" />
+              <div id="split-cover-fallback" class="split-cover split-cover-fallback">
+                <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+              </div>
+            </div>
+            <div class="split-meta">
+              <h2 class="split-title" id="split-title">Select a Track</h2>
+              <div class="split-artist" id="split-artist">Ready</div>
+              <div class="split-sections" id="split-sections"></div>
+              <div class="split-actions">
+                <button id="btn-split-play" class="sp-btn-play-hero">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                  Play
+                </button>
+                <button id="btn-split-show" class="sp-btn sp-btn-outline">Show</button>
+                <label id="btn-upload-lrc" class="sp-btn sp-btn-subtle hidden" title="Load synced .lrc or .ttml file">
+                  <input type="file" id="lrc-file-input" accept=".lrc,.ttml,.xml,.txt" hidden />
+                  Lyrics File
+                </label>
+              </div>
+            </div>
+          </section>
+
+          <main class="sp-main">
+            <!-- Minimal Editorial Hero -->
+            <section class="sp-hero" id="sp-hero">
+              <div class="sp-hero-backdrop" id="hero-backdrop"></div>
+              <div class="sp-hero-content">
+                <div class="sp-hero-art-wrap">
+                  <img id="hero-cover" class="sp-hero-art hidden" alt="" />
+                  <div id="hero-art-placeholder" class="sp-hero-art sp-hero-art-fallback">
+                    <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>
+                  </div>
+                </div>
+                <div class="sp-hero-meta">
+                  <h1 class="sp-hero-title" id="hero-title">Library</h1>
+                  <div class="sp-hero-sub" id="hero-subtitle">Loading tracks...</div>
+                  <div class="sp-hero-actions">
+                    <button id="btn-hero-play" class="sp-btn-play-hero">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                      Play
+                    </button>
+                    <button id="btn-hero-show" class="sp-btn sp-btn-outline">Show</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Empty State -->
+            <div id="empty-state" class="empty-state">
+              <div class="empty-actions">
+                <label class="sp-btn-play-hero">
+                  <input type="file" id="file-input" accept="audio/*" multiple hidden />
+                  Upload Audio
+                </label>
+                <button id="btn-empty-discover" class="sp-btn sp-btn-outline">Load Library</button>
+              </div>
+            </div>
+
+            <!-- Responsive Track Collection (List or Gallery Grid) -->
+            <div id="track-list-container" class="sp-table-wrap" style="display: none;">
+              <div class="sp-table-head">
+                <div class="col-num">#</div>
+                <div class="col-title">Title</div>
+                <div class="col-genre">Genre</div>
+                <div class="col-duration">Time</div>
+                <div class="col-like"></div>
+                <div class="col-status"></div>
+              </div>
+              <div id="track-list" class="sp-track-list"></div>
+            </div>
+          </main>
+        </div>
+      </div>
+
+      <!-- Today's New DJ Show Notification Toast -->
+      <div id="dj-ready-toast" class="dj-toast hidden" role="status">
+        <div class="dj-toast-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="12" r="4"/><circle cx="16" cy="12" r="4"/></svg>
+        </div>
+        <span class="dj-toast-label" id="dj-toast-label">Today's New DJ Show</span>
+        <button id="btn-toast-launch-dj" class="dj-toast-cta">Start</button>
+        <button id="btn-toast-close" class="dj-toast-close" aria-label="Dismiss">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Clean Bottom Player Bar -->
+      <footer id="player-bar" class="sp-player-bar">
+        <div class="now-playing">
+          <img id="np-cover" class="np-cover hidden" alt="" />
+          <div class="track-info">
+            <div id="np-title" class="np-title">Select a track</div>
+            <div id="np-artist" class="np-artist">Ready</div>
+          </div>
+        </div>
+
+        <div class="player-center">
+          <div class="player-controls">
+            <button id="btn-prev-track" class="btn-icon" title="Previous">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"/></svg>
+            </button>
+            <button id="btn-play-pause" class="btn-icon" title="Play / Pause">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            </button>
+            <button id="btn-next-track" class="btn-icon" title="Next">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"/></svg>
+            </button>
+          </div>
+          <div class="seek-row">
+            <span id="time-current" class="time-label">0:00</span>
+            <div id="seek-bar-container" class="seek-bar-container">
+              <div id="seek-sections" class="seek-sections"></div>
+              <div id="seek-progress" class="seek-progress"></div>
+              <div id="seek-thumb" class="seek-thumb"></div>
+            </div>
+            <span id="time-total" class="time-label">0:00</span>
+          </div>
+        </div>
+
+        <div class="player-actions">
+          <div class="latency-control">
+            <span id="latency-value">25ms</span>
+            <input type="range" id="latency-slider" min="-200" max="200" step="1" value="25" title="Visual sync offset" />
+          </div>
+          <button id="btn-show-mode" class="sp-btn-show">Show</button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Fullscreen Show & Standalone DJ Stage -->
+    <div id="show-view" class="show-view hidden">
+      <canvas id="show-canvas"></canvas>
+      <canvas id="laser-canvas"></canvas>
+      <canvas id="motion-canvas"></canvas>
+      <div id="lyric-layer" class="lyric-layer"></div>
+
+      <div id="show-overlay" class="show-overlay">
+        <div class="show-top-bar">
+          <div id="show-live-indicator" class="live-indicator hidden">
+            <span class="live-dot"></span> Live
+          </div>
+
+          <div id="show-track-pill" class="show-track-pill">
+            <span id="show-track-title">Show</span>
+            <span class="pill-sep">/</span>
+            <span id="show-section-badge">Intro</span>
+          </div>
+
+          <!-- Standalone DJ Show Live Steering Controls (hidden in Standard Show Mode) -->
+          <div id="show-dj-vibes" class="show-dj-vibes hidden">
+            <button class="dj-vibe-pill active" data-vibe="AUTO_ARC">Auto</button>
+            <button class="dj-vibe-pill" data-vibe="PEAK_HYPE">Hype</button>
+            <button class="dj-vibe-pill" data-vibe="CLUB_GROOVE">Groove</button>
+            <button class="dj-vibe-pill" data-vibe="VELVET_NIGHT">Velvet</button>
+            <span class="dj-hud-status" id="show-dj-status">DJ Show</span>
+          </div>
+
+          <div class="show-top-actions">
+            <button id="btn-show-lyrics-toggle" class="btn btn-hud" title="Toggle Lyrics (L)">Lyrics: Auto</button>
+            <button id="btn-show-next" class="btn btn-hud" title="Next (N)">Next</button>
+            <button id="btn-exit-show" class="btn-icon btn-exit" title="Exit (Esc)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="show-bottom-hud">
+          <div class="hud-seek-wrap">
+            <span id="hud-time-cur" class="time-label">0:00</span>
+            <div id="hud-seek-bar" class="seek-bar-container">
+              <div id="hud-seek-sections" class="seek-sections"></div>
+              <div id="seek-dj-marker" class="seek-dj-marker hidden"></div>
+              <div id="hud-seek-progress" class="seek-progress"></div>
+            </div>
+            <span id="hud-time-total" class="time-label">0:00</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

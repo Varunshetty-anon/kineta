@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Kineta</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: kmedia:; media-src 'self' blob: https: kmedia:; connect-src 'self' https: kmedia: ws: http://localhost:*"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Anton&family=Unbounded:wght@600;800;900&family=Space+Grotesk:wght@500;700&family=Syne:wght@700;800&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;1,9..144,400;1,9..144,600&family=Instrument+Serif:ital@0;1&display=swap"
+    />
+    <!-- lyric scripts beyond Latin: unicode-range subsets, only downloaded when such lyrics appear -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700;800&family=Noto+Serif+Devanagari:wght@500;700&family=Noto+Sans+Gurmukhi:wght@500;700;800&family=Noto+Serif+Gurmukhi:wght@500;700&family=Noto+Sans+Tamil:wght@500;700;800&family=Noto+Sans+Telugu:wght@500;700;800&family=Noto+Sans+Kannada:wght@500;700;800&family=Noto+Sans+Malayalam:wght@500;700;800&family=Noto+Sans+Bengali:wght@500;700;800&family=Noto+Sans+Arabic:wght@500;700;800&family=Noto+Sans+JP:wght@500;700;800&family=Noto+Sans+KR:wght@500;700;800&display=swap"
+    />
+    <link rel="stylesheet" href="./src/styles/app.css" />
+    <link rel="stylesheet" href="./src/styles/lyrics.css" />
+    <link rel="stylesheet" href="./src/styles/show.css" />
+  </head>
+  <body>
+    <div id="bg" aria-hidden="true">
+      <div class="bg-art a"></div>
+      <div class="bg-art b"></div>
+      <div class="bg-shade"></div>
+    </div>
+
+    <div id="app">
+      <header class="titlebar">
+        <button class="brand" data-nav="home" title="Home"></button>
+        <div class="nav-arrows">
+          <button class="icon-btn" data-act="back" title="Back"></button>
+          <button class="icon-btn" data-act="forward" title="Forward"></button>
+        </div>
+        <label class="search">
+          <span class="search-ic"></span>
+          <input id="search" type="text" placeholder="Search" spellcheck="false" autocomplete="off" />
+        </label>
+        <div class="title-actions">
+          <button class="pill-btn" id="btn-dj" title="Start today's DJ show"><span class="ic-slot" data-ic="disc"></span><span>DJ</span></button>
+          <button class="pill-btn ghost" id="btn-live" title="Visualize what's playing on this PC"><span class="ic-slot" data-ic="live"></span><span>Live</span></button>
+        </div>
+      </header>
+
+      <aside class="sidebar">
+        <nav class="side-nav">
+          <button data-nav="home" class="on"><span class="ic-slot" data-ic="home"></span><span>Home</span></button>
+          <button data-nav="library"><span class="ic-slot" data-ic="library"></span><span>Library</span></button>
+          <button data-nav="automix"><span class="ic-slot" data-ic="shuffle"></span><span>Automix</span></button>
+          <button data-nav="discover"><span class="ic-slot" data-ic="globe"></span><span>Discover</span></button>
+          <button data-nav="liked"><span class="ic-slot" data-ic="heart"></span><span>Liked</span></button>
+        </nav>
+        <div class="side-section">
+          <div class="side-head">
+            <span>Your music</span>
+            <button class="icon-btn sm" id="btn-add" title="Add music"></button>
+          </div>
+          <div class="side-list" id="side-list"></div>
+        </div>
+        <div class="side-status" id="side-status"></div>
+        <button class="side-cloud" id="btn-ai" title="AI Show Director (Groq)"><span class="ic-slot" data-ic="spark"></span><span id="ai-label">AI director</span><i id="ai-dot"></i></button>
+        <button class="side-cloud" id="btn-cloud" title="Cloud sync"><span class="ic-slot" data-ic="cloud"></span><span id="cloud-label">Cloud sync</span><i id="cloud-dot"></i></button>
+      </aside>
+
+      <main class="view" id="view"></main>
+
+      <aside class="np-panel" id="np-panel">
+        <div class="np-art"><img id="np-art" alt="" /></div>
+        <div class="np-meta">
+          <div class="np-title" id="np-title"></div>
+          <div class="np-artist" id="np-artist"></div>
+          <div class="np-tags" id="np-tags"></div>
+        </div>
+        <div class="np-lyrics" id="np-lyrics"></div>
+      </aside>
+
+      <footer class="player">
+        <div class="pl-left">
+          <img class="pl-art" id="pl-art" alt="" />
+          <div class="pl-meta">
+            <div class="pl-title" id="pl-title"></div>
+            <div class="pl-artist" id="pl-artist"></div>
+          </div>
+          <button class="icon-btn" id="pl-like" title="Like"></button>
+        </div>
+        <div class="pl-center">
+          <div class="pl-controls">
+            <button class="icon-btn" id="pl-prev" title="Previous"></button>
+            <button class="play-btn" id="pl-play" title="Play"></button>
+            <button class="icon-btn" id="pl-next" title="Next"></button>
+          </div>
+          <div class="pl-seek">
+            <span id="pl-cur">0:00</span>
+            <div class="seek" id="pl-seekbar">
+              <div class="seek-sections" id="pl-sections"></div>
+              <div class="seek-fill" id="pl-fill"></div>
+              <div class="seek-knob" id="pl-knob"></div>
+            </div>
+            <span id="pl-dur">0:00</span>
+          </div>
+        </div>
+        <div class="pl-right">
+          <span class="pl-mode" id="pl-mode"></span>
+          <button class="icon-btn" id="pl-automix" title="Automix smooth transitions"></button>
+          <button class="icon-btn" id="pl-panel" title="Now playing view"></button>
+          <button class="icon-btn" id="pl-show" title="Show (F)"></button>
+          <div class="vol">
+            <button class="icon-btn" id="pl-vol" title="Mute"></button>
+            <input type="range" id="pl-volume" min="0" max="1" step="0.01" value="0.9" />
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <div id="show" class="show hidden"></div>
+    <div id="toasts"></div>
+    <input type="file" id="lrc-input" accept=".lrc,.ttml,.txt,.yaml,.yml" hidden />
+    <input type="file" id="sp-json-input" accept=".json,.csv" hidden />
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
